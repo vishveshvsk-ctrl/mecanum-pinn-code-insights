@@ -1,0 +1,11 @@
+{
+  "controller": "pid_v2_ct",
+  "noise": "clean",
+  "seed": 5,
+  "best_score": 0.14319083322409196,
+  "lam_inner_x": 0.09814893097003217,
+  "lam_inner_y": 0.11398679885558691,
+  "lam_inner_psi": 0.037052778157993835,
+  "N": 4.0,
+  "feedforward": true
+}

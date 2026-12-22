@@ -32,7 +32,9 @@ $a_X$, $a_Y$ & centre-of-mass offset from the geometric centre \\
 $h$, $l$ & half-length, half-width (wheel-centre positions $\pm h$, $\pm l$) \\
 $\chi$ & roller contact-patch radius \\
 $\mu$ & Coulomb friction coefficient \\
-$V_0$, $\Omega_0$, $T$ & reference body speed, yaw rate, and manoeuvre time \\
+$V_0$, $\Omega_0$ & reference body speed and yaw rate \\
+$t_x$ & time scale: $x$-axis open-loop time constant of the plant set
+  (Section~\ref{sec:time}) \\
 \end{tabular}
 
 \medskip
@@ -43,8 +45,8 @@ ratio $\Lambda = l/h$.
 
 \medskip
 Dimensionless states: $V_x = V_0\st{V_x}$, $V_y = V_0\st{V_y}$,
-$\dot\psi = \Omega_0\st{\dot\psi}$, $t = T\st{t}$ (so
-$\ddot\psi = (\Omega_0/T)\,\st{\ddot\psi}$, $\dot V = (V_0/T)\,\st{\dot V}$),
+$\dot\psi = \Omega_0\st{\dot\psi}$, $t = t_x\st{t}$ (so
+$\ddot\psi = (\Omega_0/t_x)\,\st{\ddot\psi}$, $\dot V = (V_0/t_x)\,\st{\dot V}$),
 contact forces $F_{x,i} = m_s g\,\st{F_{x,i}}$, spin torques
 $M_{z,i} = m_s g h(1+\Lambda)\,\st{M_{z,i}}$, wheel-centre positions
 $p_{x,i} = s_{x,i}\,h$, $p_{y,i} = s_{y,i}\,\Lambda h$ with
@@ -91,12 +93,12 @@ r_s = \frac{\mu_s}{\mu_c}, \qquad
 \end{equation}
 Derived lever fractions (functions of $\Lambda$ only, not new variables):
 $\lambda_h = 1/(1+\Lambda)$, $\lambda_l = \Lambda/(1+\Lambda)$, $\lambda_h + \lambda_l = 1$.
-\textbf{Motion (grip demand)} (vary with the commanded trajectory):
+\textbf{Motion (grip demand)} (vary with the commanded trajectory and the plant set):
 \begin{equation}
-\Pi_a = \frac{V_0}{\mu g T},\qquad
+\Pi_t = \frac{V_0}{\mu g t_x},\qquad
 \Pi_c = \frac{\Omega_0 V_0}{\mu g},\qquad
 \Pi_\omega = \frac{h\Omega_0^2}{\mu g},\qquad
-\Pi_\alpha = \frac{h\Omega_0}{\mu g T},
+\Pi_\alpha = \frac{h\Omega_0}{\mu g t_x} = \nu\,\Pi_t,
 \end{equation}
 \begin{equation}
 \beta_1 = \frac{p_1 V_0}{\mu m_s g R^2},\qquad
@@ -104,12 +106,20 @@ $\lambda_h = 1/(1+\Lambda)$, $\lambda_l = \Lambda/(1+\Lambda)$, $\lambda_h + \la
 \beta_2 = \frac{p_2 V_0}{\mu m_s g r_r^2},
 \end{equation}
 \begin{equation}
-\Pi_b = \frac{\mu}{\sigma_0 V_0 T},\qquad
+\Pi_b = \frac{\mu}{\sigma_0 V_0 t_x},\qquad
 \hat v = \frac{v_{\mathrm{str}}}{V_0},\qquad
-\hat\omega_b = T\sqrt{\sigma_0 g},
+\hat\omega_b = t_x\sqrt{\sigma_0 g},
 \end{equation}
 and the derived motion ratio $\nu = h\Omega_0/V_0 = \Pi_\omega/\Pi_c$
 (rotational vs.\ translational speed at the wheel; not a new variable).
+$\Pi_t$ is the acceleration that would reach $V_0$ in one time constant, as a
+fraction of $\mu g$; it is a coefficient of the equations, tied to $\beta_1$
+(Section~\ref{sec:time}). The acceleration demand of a motion is observed
+separately as
+\begin{equation}
+\Pi_a = \frac{a_{\mathrm{peak}}}{\mu g} = \Pi_t\,\max_{\st t}|\st{\dot V}|,
+\end{equation}
+a motion quantity that is varied and measured, not a plant constant.
 
 \medskip
 \begin{tabular}{@{}llll@{}}
@@ -156,11 +166,11 @@ $\sum_i F_i$, so the balanced quantity is traction force.
 \subsection{$\mu$-modified non-dimensional form}
 Dividing \eqref{eq:x}--\eqref{eq:y} by $m_s g$:
 \begin{align}
-\mu\Big[\Pi_a\,\st{\dot V_x} - r_m\Lambda\varepsilon_Y\Pi_\alpha\,\st{\ddot\psi}\Big]
+\mu\Big[\Pi_t\,\st{\dot V_x} - r_m\Lambda\varepsilon_Y\Pi_\alpha\,\st{\ddot\psi}\Big]
  &= \textstyle\sum_i \st{F_{x,i}}
  + \mu\Big[\Pi_c\,\st{\dot\psi}\st{V_y} + r_m\varepsilon_X\Pi_\omega\,(\st{\dot\psi})^{2}\Big],
  \label{eq:xnd}\\
-\mu\Big[\Pi_a\,\st{\dot V_y} + r_m\varepsilon_X\Pi_\alpha\,\st{\ddot\psi}\Big]
+\mu\Big[\Pi_t\,\st{\dot V_y} + r_m\varepsilon_X\Pi_\alpha\,\st{\ddot\psi}\Big]
  &= \textstyle\sum_i \st{F_{y,i}}
  + \mu\Big[-\Pi_c\,\st{\dot\psi}\st{V_x} + r_m\Lambda\varepsilon_Y\Pi_\omega\,(\st{\dot\psi})^{2}\Big].
  \label{eq:ynd}
@@ -171,9 +181,10 @@ Dividing \eqref{eq:x}--\eqref{eq:y} by $m_s g$:
 \toprule
 \text{Term} & Physical significance \\
 \midrule
-\mu\,\Pi_a\,\st{\dot V}
-  & Linear inertia: acceleration $V_0/T$ as a fraction $\Pi_a$ of the grip-limited
-    acceleration $\mu g$. \\
+\mu\,\Pi_t\,\st{\dot V}
+  & Linear inertia: acceleration on the time-constant scale, $V_0/t_x$, as a
+    fraction $\Pi_t$ of the grip-limited acceleration $\mu g$; the actual demand
+    is $\Pi_t|\st{\dot V}|$, peaking at $\Pi_a$. \\
 \mu\,r_m(\Lambda\varepsilon_Y,\ \varepsilon_X)\,\Pi_\alpha\,\st{\ddot\psi}
   & Yaw-acceleration coupling through the CoM offset: tangential acceleration of
     the offset CoM vs.\ $\mu g$; vanishes for a centred CoM. \\
@@ -226,8 +237,8 @@ are again multiplied and divided by $\mu$.
 \subsection{$\mu$-modified non-dimensional form}
 \begin{multline}
 \mu\Big[\iota(1+\Lambda)\,\Pi_\alpha\,\st{\ddot\psi}
- - r_m\lambda_l\varepsilon_Y\Pi_a\,\st{\dot V_x}
- + r_m\lambda_h\varepsilon_X\Pi_a\,\st{\dot V_y}\Big]
+ - r_m\lambda_l\varepsilon_Y\Pi_t\,\st{\dot V_x}
+ + r_m\lambda_h\varepsilon_X\Pi_t\,\st{\dot V_y}\Big]
  = \textstyle\sum_i\big(\lambda_h s_{x,i}\st{F_{y,i}} - \lambda_l s_{y,i}\st{F_{x,i}}\big)
  + \sum_i \st{M_{z,i}} \\
  - \mu\,r_m\Pi_c\,\st{\dot\psi}\big(\lambda_h\varepsilon_X\st{V_x} + \lambda_l\varepsilon_Y\st{V_y}\big).
@@ -240,10 +251,10 @@ are again multiplied and divided by $\mu$.
 \text{Term} & Physical significance \\
 \midrule
 \mu\,\iota(1+\Lambda)\,\Pi_\alpha\,\st{\ddot\psi}
-  & Yaw inertia: tangential acceleration $(h+l)\Omega_0/T$ at the yaw lever vs.\
+  & Yaw inertia: tangential acceleration $(h+l)\Omega_0/t_x$ at the yaw lever vs.\
     $\mu g$, weighted by $\iota = (k/(h+l))^2$, the squared ratio of the
     platform's radius of gyration $k$ to the yaw lever. \\
-\mu\,r_m(\lambda_l\varepsilon_Y,\ \lambda_h\varepsilon_X)\,\Pi_a\,\st{\dot V}
+\mu\,r_m(\lambda_l\varepsilon_Y,\ \lambda_h\varepsilon_X)\,\Pi_t\,\st{\dot V}
   & Linear acceleration of the offset CoM producing a yaw moment; vanishes for a
     centred CoM. \\
 \sum_i(\lambda_h s_x\st{F_y} - \lambda_l s_y\st{F_x})
@@ -290,7 +301,7 @@ multiplied and divided by $\mu$.
 
 \subsection{$\mu$-modified non-dimensional form}
 \begin{equation}
-\mu\,\hat\jmath_w\Pi_a\,\st{\dot\omega_i}
+\mu\,\hat\jmath_w\Pi_t\,\st{\dot\omega_i}
  = \st{\tau_{\mathrm{sat},i}} - \st{F_{x,i}} - \mu\,\beta_1\,\st{\omega_i},
 \qquad |\st{\tau_{\mathrm{sat},i}}| \le \hat\tau. \label{eq:wheelnd}
 \end{equation}
@@ -300,7 +311,7 @@ multiplied and divided by $\mu$.
 \toprule
 \text{Term} & Physical significance \\
 \midrule
-\mu\,\hat\jmath_w\Pi_a\,\st{\dot\omega}
+\mu\,\hat\jmath_w\Pi_t\,\st{\dot\omega}
   & Wheel inertia: $\hat\jmath_w$ is the wheel's rotational inertia expressed as an
     equivalent translating mass, as a fraction of the total mass. \\
 \st{\tau_{\mathrm{sat}}}
@@ -364,8 +375,9 @@ torque scale $m_s g R$:
 \hat\tau_f = 0.013
   & Motor-shaft Coulomb friction vs.\ weight torque (sign nonlinearity at
     wheel reversals). \\
-V_{\max}/(\dot V_{\max}T)
-  & Voltage slew time ($0.12$\,s) vs.\ manoeuvre time. \\
+V_{\max}/(\dot V_{\max}t_x)
+  & Voltage slew time ($0.12$\,s) vs.\ the time scale $t_x$: 0.47 (case 1),
+    0.047 (case 2). \\
 \bottomrule
 \end{tabular}
 
@@ -447,7 +459,7 @@ through contact, at the roller-passing frequency $n_r\omega_i/2\pi$.
 
 \subsection{$\mu$-modified non-dimensional form}
 \begin{equation}
-\mu\,\hat\jmath_r\Pi_a\,\st{\ddot\gamma_i}
+\mu\,\hat\jmath_r\Pi_t\,\st{\ddot\gamma_i}
  = -\mu\,\beta_2\,\st{\dot\gamma_i}
    - \hat A_i\,\st{F_{x,i}} - \hat B_i\,\st{F_{y,i}}
    - \kappa_s\,\hat C_i\,\st{M_{z,i}},
@@ -464,7 +476,7 @@ roller scale, with $\chi/r_r = 0.34$.)
 \toprule
 \text{Term} & Physical significance \\
 \midrule
-\mu\,\hat\jmath_r\Pi_a\,\st{\ddot\gamma}
+\mu\,\hat\jmath_r\Pi_t\,\st{\ddot\gamma}
   & Roller inertia, as an equivalent translating mass at the roller surface, as a
     fraction of the total mass ($\hat\jmath_r = 1.6\times10^{-3}$, about 40 times
     smaller than $\hat\jmath_w$). \\
@@ -484,9 +496,11 @@ roller scale, with $\chi/r_r = 0.34$.)
 
 \subsection{Quasi-static (slaved) roller}
 The ratio of the inertial to the viscous term is
-$\hat\jmath_r\Pi_a/\beta_2 = \tau_r/T$, with the roller mechanical time constant
-$\tau_r = n_r J_r/p_2 \approx 2.1$\,ms. For any manoeuvre with $T \gg \tau_r$ the
-roller equation is effectively algebraic,
+$\hat\jmath_r\Pi_t/\beta_2 = t_r/t_x$, with the roller mechanical time
+constant $t_r = n_r J_r/p_2$ (2.1\,ms in case 1, 21\,ms in case 2). Both $t_r$
+and $t_x$ scale inversely with the bearing/drivetrain damping, so
+$t_r/t_x \approx 0.008$ in both friction cases. For motions slow compared
+with $t_r$ the roller equation is effectively algebraic,
 \begin{equation}
 \mu\,\beta_2\,\st{\dot\gamma_i}
  \approx -\hat A_i\st{F_{x,i}} - \hat B_i\st{F_{y,i}} - \kappa_s\hat C_i\st{M_{z,i}},
@@ -494,7 +508,7 @@ roller equation is effectively algebraic,
 i.e.\ the roller spins until the friction torque about its axle balances bearing
 drag. Since $\beta_2$ is small, the friction force along the roller's rolling
 direction stays small: this is the free-roller constraint that gives the
-mecanum wheel its force direction. $\tau_r/T$ is the small parameter of a
+mecanum wheel its force direction. $t_r/t_x$ is the small parameter of a
 singular perturbation, and the roller state is a source of stiffness rather than
 of slow dynamics.
 
@@ -544,7 +558,7 @@ f_{sl} = 1 - \big(1 - |z|/\delta^*\big)^{2/3},\quad \delta^* = \mu_s/\sigma_0 .
 \st{s_s} = \tfrac{16}{3\pi}\kappa_\chi|\st{\omega_z}| + 5|\st{V_p}|, \qquad
 f_{sl} = 1 - \big(1 - |\hat z|/r_s\big)^{2/3}.
 \end{gather*}
-Here $(\cdot)'$ is the derivative with respect to $\st t = t/T$. $\mu$ has
+Here $(\cdot)'$ is the derivative with respect to $\st t = t/t_x$. $\mu$ has
 dropped out of the equations except through $\Pi_b$.
 
 \subsection{Significance of each term and constant}
@@ -553,9 +567,9 @@ dropped out of the equations except through $\Pi_b$.
 \text{Term / constant} & Physical significance \\
 \midrule
 \Pi_b\,\hat z'
-  & Bristle storage. $\Pi_b = \delta_c/(V_0T)$ is the pre-sliding (breakaway)
-    length compared with the distance travelled in a manoeuvre; equivalently the
-    bristle relaxation time $\delta_c/V_0$ vs.\ $T$. \\
+  & Bristle storage. $\Pi_b = \delta_c/(V_0t_x)$ is the pre-sliding (breakaway)
+    length compared with the distance travelled in one time constant;
+    equivalently the bristle relaxation time $\delta_c/V_0$ vs.\ $t_x$. \\
 \st{V_p}
   & Contact slip velocity driving the deflection. \\
 \st{s_t}\hat z/\hat g_t
@@ -578,13 +592,15 @@ r_s,\ \hat v
 \end{tabular}
 
 \subsection{Where the bristle equation is linear}
-With $\Pi_b \approx 6\times10^{-4}$ ($\mu = 0.5$, $V_0 = 0.5$\,m/s, $T = 1$\,s)
+With $\Pi_b \approx 2.4\times10^{-3}$ ($\mu = 0.5$, $V_0 = 0.5$\,m/s, case 1,
+$t_x = 0.256$\,s)
 the bristle states are fast. The equations are linear (a stiff spring,
 $\hat z' \approx \st{V_p}/\Pi_b$, force $\propto$ deflection) only while the
 relaxation term is negligible, i.e.\ while $|\hat z| \ll 1$: the slip
-displacement accumulated over the manoeuvre must stay well below the breakaway
-length $\delta_c = \mu/\sigma_0 \approx 0.2$--$0.5$\,mm. In terms of slip
-velocity, $|V_p| \lesssim \delta_c/T$, a fraction of a mm/s. Once slip exceeds
+displacement accumulated over the motion must stay well below the breakaway
+length $\delta_c = \mu/\sigma_0 \approx 0.2$--$0.5$\,mm. Per time constant, the
+slip velocity must stay below $\delta_c/t_x \approx 1$--$2$\,mm/s (case 1; ten
+times less in case 2). Once slip exceeds
 this, relaxation dominates and the force saturates toward
 $\mu N\,\hat g\,V_p/s$: Coulomb-like, sign-type behaviour. The numerical
 regularisation $\varepsilon_{\mathrm{reg}} = 10^{-4}$\,m/s is of the same order
@@ -633,8 +649,9 @@ with the micro-damping groups
 \mu\st{N}\Pi_\sigma\,\dot{\hat z}\text{-term}
   & Bristle micro-damping. Vanishes in steady sliding ($\dot z \to 0$); active
     only during pre-sliding and transients. \\
-\hat\omega_b = T\sqrt{\sigma_0 g}
-  & Manoeuvre time in units of the pre-sliding oscillation period: the body
+\hat\omega_b = t_x\sqrt{\sigma_0 g}
+  & Time scale $t_x$ in units of the pre-sliding oscillation period (32.5 in
+    case 1, 325 in case 2): the body
     mass bouncing on the bristle stiffness $N\sigma_0$
     ($\sqrt{\sigma_0 g} \approx 127$\,rad/s, about 20\,Hz). \\
 \zeta_b,\ \zeta_{bs}
@@ -694,6 +711,110 @@ equation.
     $\st{\omega_z}$ is $+\hat C$, so energy consistency requires $+\hat C M_z$ in
     the roller equation, whereas the code has $-\hat C M_z$ (see open notes).
 \end{itemize}
+
+\section{Time scales}\label{sec:time}
+
+\subsection{Choice: the $x$-axis open-loop time constant}
+All equations use one clock, $t = t_x\st t$, where $t_x$ is the open-loop
+time constant of the $x$ axis of the plant set being simulated. It is a plant
+quantity, not a motion quantity: it is computed from each plant set's own
+parameters and held constant within that set, and it changes when those
+parameters change (e.g.\ $10\times$ between friction cases 1 and 2).
+
+\subsection{Axis time constants}
+The no-slip reduction of the body, wheel and roller equations (back-EMF
+cancelled by the mixer, as in the design model) has one open-loop time constant
+per axis, $t_k = m_{\mathrm{eff},k}/d_{\mathrm{eff},k}$:
+\begin{gather}
+t_x = \frac{\tilde m R^2}{4p_1}, \qquad
+t_y = \frac{\tilde m}{4p_1/R^2 + 8p_2/r_r^2}, \qquad
+t_\psi = \frac{I_{\psi,\mathrm{aug}}}{4p_1(h+l)^2/R^2 + 8p_2h^2/r_r^2},\\
+\tilde m = m_s(1+4\hat\jmath_w), \qquad
+I_{\psi,\mathrm{aug}} = m_s h^2(1+\Lambda)^2\,\iota_{\mathrm{aug}} .
+\end{gather}
+Pure $x$ motion spins the wheels but not the rollers, so only $p_1$ enters $t_x$;
+$y$ and yaw motion also spin the rollers and add $p_2$. The $y$ and yaw time
+scales are $t_x$ multiplied by ratios of plant constants:
+\begin{equation}
+\frac{t_y}{t_x} = \frac{1}{1+2q}, \qquad
+\frac{t_\psi}{t_x} = \frac{\iota_{\mathrm{aug}}}{(1+4\hat\jmath_w)(1+2q\lambda_h^2)},
+\qquad
+q = \frac{p_2}{p_1}\Big(\frac{R}{r_r}\Big)^2 = \frac{\beta_2}{\beta_1}.
+\end{equation}
+
+\medskip
+\begin{tabular}{@{}llll@{}}
+\toprule
+Quantity & Case 1 & Case 2 & Depends on \\
+\midrule
+$t_x$ & 0.256\,s & 2.56\,s & $m_s$, $J_w$, $R$, $p_1$ \\
+$t_y/t_x$ & 0.444 & 0.444 & $q = 0.625$ (cases 1 and 2 scale $p_1$, $p_2$ together) \\
+$t_\psi/t_x$ & 0.595 & 0.595 & $\iota_{\mathrm{aug}}$, $\hat\jmath_w$, $q$, $\Lambda$
+  (rises $\approx$4\% at $3\times$ COM offset) \\
+\bottomrule
+\end{tabular}
+
+\medskip
+None of these depends on $\mu$ (the reduction assumes no slip), and the COM
+offset enters only through $\iota$ (the diagonal of $M_{\mathrm{aug}}$ does not
+contain $a_X$, $a_Y$). The ratios are fixed by the plant set, so the three axes
+share one clock and differ only by known constants. A single clock is required
+because the equations are coupled; the per-axis time scales therefore appear as
+these fixed ratios, not as separate time variables. Without back-EMF
+cancellation the voltage-driven plant is about four times faster
+($t_x \approx 0.063$\,s in case 1); $t_x$ here is the cancelled
+(design-model) value.
+
+\subsection{Consequences for the groups}
+With $t = t_x\st t$ the time-carrying groups become
+\begin{equation}
+\Pi_t = \frac{V_0}{\mu gt_x} = \frac{4\beta_1}{1+4\hat\jmath_w}, \qquad
+\Pi_\alpha = \nu\,\Pi_t, \qquad
+\Pi_b = \frac{\mu}{\sigma_0V_0t_x}, \qquad
+\hat\omega_b = t_x\sqrt{\sigma_0 g}, \qquad
+\frac{t_r}{t_x} \approx 0.008 .
+\end{equation}
+\begin{itemize}
+  \item The inertial coefficient $\Pi_t$ and the drag group $\beta_1$ are the
+    same group up to the plant constant $1+4\hat\jmath_w$ (by construction:
+    $t_x$ is the time at which inertia and drivetrain drag balance), and
+    $\beta_2 = q\beta_1$. Neither is an independent variable.
+  \item $\Pi_t$, $\beta_1$, $\beta_2$ and $\beta_m$ depend on the motion only
+    through $V_0/\mu$, i.e.\ through $u$ and $\mu$.
+  \item The acceleration demand $\Pi_a = a_{\mathrm{peak}}/(\mu g)$ does not appear
+    as a coefficient. It is a motion quantity, varied and observed, related to
+    the ND state by $\Pi_a = \Pi_t\max|\st{\dot V}|$.
+  \item The roller ratio $t_r/t_x$ is the same in both friction cases, so
+    the slaved-roller approximation holds equally on this clock.
+\end{itemize}
+
+\paragraph{Cautions.}
+\begin{itemize}
+  \item The clock changes with the plant set. Two plant sets at the same
+    $(u, \Pi_a)$ have ND accelerations $\st{\dot V}$ that differ by the ratio of
+    their $t_x$; comparisons across plant sets use $\Pi_a$ and the other
+    motion groups, not $\st t$ directly.
+  \item Constants not built on $t_x$ (the stick-mode frequency, the slew time,
+    the Stribeck speed) move relative to the clock when $t_x$ changes; their
+    values in clock units ($\hat\omega_b$, $V_{\max}/(\dot V_{\max}t_x)$, $\Pi_b$)
+    are reported per plant set.
+  \item A motion in direction $\beta$ (body frame) mixes the $x$ and $y$ axes, so
+    its effective time constant runs from $t_x$ ($\beta = 0^\circ$) to
+    $0.44\,t_x$ ($\beta = 90^\circ$); part of any apparent anisotropy can come
+    from this.
+\end{itemize}
+
+\subsection{Products and sums of groups}
+Every dimensionless group is a product of powers of physical quantities, and any
+combination of groups that is itself dimensionless is again a product of powers.
+A regime boundary where two terms of an equation are comparable is therefore a
+power law in the groups, i.e.\ a straight line in $\log$ space (e.g.\ grip
+saturation $\Pi_a \approx 1$; bristle linear zone
+$\st{V_p}/\Pi_b \ll 1$). Where several terms add (the wheel load is a sum of
+inertial, Coriolis, drag and COM contributions), the boundary is a power law only
+where one term dominates and bends where two are comparable. Boundaries are
+therefore analysed both ways: additively (combined utilisation $\eta$) and
+multiplicatively (linear combinations of $\log$ groups); see \texttt{plan.tex}.
 
 \section{Material comparison: polyurethane vs.\ rubber rollers}
 The friction constants are fixed for a given roller material, but comparing two

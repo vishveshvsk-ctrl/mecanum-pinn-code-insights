@@ -1,0 +1,1046 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,array,longtable,enumitem}
+\usepackage{tikz}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,columns=fullflexible,keepspaces=true,
+  numbers=left,numberstyle=\tiny,frame=single,literate={π}{{$\pi$}}1}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks]{hyperref}
+
+\DeclareRobustCommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\st}[1]{{#1}^{*}}
+\newcommand{\gh}{\hat\gamma}
+\newcommand{\gl}{\gamma_{\mathrm{lin}}}
+\setlength{\parskip}{3pt}
+\setlist{itemsep=2pt,topsep=3pt}
+
+\title{\code{nd_sim_claude}: Dynamics, Methods and Theory\\
+\large Non-dimensional mecanum simulator, linear probe controller and nonlinearity measures}
+\author{Vishvesh Koranne\\ \small (reference document prepared from the source code)}
+\date{7 December 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Purpose and layout}
+
+\subsection{The question}
+For which motions of a four-mecanum-wheel platform is a \emph{linear} controller
+adequate, and for which does the contact nonlinearity call for a nonlinear or
+robust one? The PID with computed-torque feedforward (PID-CT) used here is a
+\emph{probe}: it is a representative linear design, not the object of study.
+
+\subsection{The pipeline}
+\begin{center}
+\begin{tikzpicture}[node distance=5mm and 7mm,
+  b/.style={draw,rounded corners,align=center,font=\small,minimum height=9mm,minimum width=26mm},
+  a/.style={-{Latex}}]
+\node[b](base){\code{base.toml}\\physical data};
+\node[b,right=of base](par){\code{NDParams}\\ND coefficients};
+\node[b,right=of par](ref){reference\\\code{refs.jl}};
+\node[b,right=of ref](sim){closed loop\\plant + PID-CT};
+\node[b,below=of sim](win){labelled windows\\and metrics};
+\node[b,left=of win](gam){$\gh$, $\gl$\\replay probes};
+\node[b,left=of gam](agg){CSV tables\\\code{m_aggregate.py}};
+\draw[a](base)--(par); \draw[a](par)--(ref); \draw[a](ref)--(sim);
+\draw[a](sim)--(win); \draw[a](win)--(gam); \draw[a](gam)--(agg);
+\end{tikzpicture}
+\end{center}
+
+\subsection{Code map}
+All paths are relative to \code{NonDimensionalAnalysis/nd_sim_claude/}.
+
+\begin{longtable}{@{}p{0.33\linewidth}p{0.62\linewidth}@{}}
+\toprule File & Contents \\ \midrule \endhead
+\code{src/NDSim.jl} & module definition and exports \\
+\code{src/params.jl} & \code{NDParams}: every coefficient and reference scale \\
+\code{src/plant.jl} & 30-state right-hand side, contact law, motor map, kinematics \\
+\code{src/inverse.jl} & no-slip inverse dynamics and utilisations $\eta_f,\eta_V,\eta_I$ \\
+\code{src/refs.jl} & the trajectory families and smooth building blocks \\
+\code{src/controller.jl} & design model, PID-CT, friction governor, mixer \\
+\code{src/sim.jl} & stiff integration with a 1\,kHz control callback \\
+\code{src/gamma.jl} & $\gl$, probe set, wrench replay, $\gh$ (motion and rest) \\
+\midrule
+\code{data/base.toml}, \code{pid_tuning.json} & frozen physical inputs and tuned $\lambda$, $N$ (see \code{PROVENANCE.md}) \\
+\midrule
+\code{campaign/common.jl} & plant sets, result paths \\
+\code{campaign/specs.jl} & the 41 trajectory specifications \\
+\code{campaign/calibrate.jl} & solves each spec's knob to a target utilisation $\to$ \code{m_plan.json} \\
+\code{campaign/windows.jl} & window tiling and rest / spin / motion classes \\
+\code{campaign/metrics.jl} & per-window and per-run descriptors \\
+\code{campaign/run_campaign.jl}, \code{run_m.sh} & sharded campaign driver and launcher \\
+\code{campaign/m_aggregate.py} & concatenates shards, writes summary tables \\
+\code{campaign/bla_pilot.jl}, \code{bla_points.jl} & best-linear-approximation multisine tests \\
+\code{campaign/etaf_*.jl} & friction-utilisation maps and sweeps (Section~\ref{sec:sweeps}) \\
+\code{campaign/mirror_test.jl}, \code{single_diag.jl} & symmetry and diagonal-leg checks \\
+\code{campaign/rest_campaign.jl} & standalone rest-window campaign (first version) \\
+\code{campaign/replay_check.jl} & old versus corrected replay on chosen windows \\
+\code{validation/v_*.jl} & equivalence with the legacy code, similarity, kinematics \\
+\bottomrule
+\end{longtable}
+
+%=====================================================================
+\section{Background theory}
+
+\subsection{The mecanum wheel}
+Each wheel carries $n_r=12$ free rollers whose axles are inclined at
+$\delta=\pm45^\circ$. A free roller cannot transmit much force along its own
+rolling direction, so each wheel pushes essentially along one fixed diagonal of
+the body frame. Four such diagonals, arranged in the O-configuration, span the
+three planar degrees of freedom $(V_x,V_y,\dot\psi)$ with one redundant
+combination. The real wheel differs from the ideal in two ways kept by this
+model: the contact point moves along the roller as the wheel turns (a periodic
+variation of the lever arms), and the roller has inertia and bearing drag.
+
+\subsection{LuGre friction}
+The LuGre model (Canudas de Wit et al.\ 1995) represents the contact as elastic
+bristles with average deflection $z$ driven by slip velocity $v$:
+\begin{equation}
+\dot z = v - \sigma_0\frac{|v|}{g(v)}z,\qquad
+F = N(\sigma_0 z + \sigma_1\dot z + \sigma_2 v),\qquad
+g(v)=\mu_c+(\mu_s-\mu_c)e^{-(v/v_{\mathrm{str}})^2}.
+\end{equation}
+It has two limiting regimes. In \textbf{pre-sliding} ($|z|\ll g/\sigma_0$) it is a
+stiff damped spring, linear but resonant. In \textbf{gross sliding}
+($\dot z\to0$) $F\to Ng(v)\,\mathrm{sgn}(v)$, Coulomb friction with a Stribeck
+rise near zero speed. The transition between them is hysteretic: the force
+depends on the history of motion, not only on the present velocity.
+
+\subsection{Partial slip (Mindlin)}
+For a Hertzian contact loaded tangentially below the friction limit, an annulus
+at the edge slips while the centre sticks (Mindlin 1949). The slipping area
+fraction at tangential load $Q$ is $1-(1-Q/\mu P)^{2/3}$. The code uses this as
+the weight $f_{sl}$ on the spin contribution to translational relaxation, with
+$Q/\mu P$ replaced by $|\hat z|/r_s$.
+
+\subsection{Combined sliding and spinning (Contensou--Zhuravlev)}
+When a contact patch of radius $\chi$ slides at speed $v$ and spins at rate
+$\omega_z$ at once, friction force and torque are coupled: spin lowers the force
+needed to slide, and sliding lowers the torque needed to spin. Contensou (1963)
+posed the theory; Zhuravlev (1998) gave Pad\'e approximations for a Hertzian
+pressure distribution,
+\begin{equation}
+F = F_0\,\frac{v}{v+\frac{8}{3\pi}\chi|\omega_z|},\qquad
+M = M_0\,\frac{\chi|\omega_z|}{\chi|\omega_z|+\frac{15\pi}{16}v},\qquad
+M_0=\tfrac{3\pi}{16}\mu N\chi .
+\label{eq:zhur}
+\end{equation}
+The model in the code is a dynamic (bristle) extension of these. Setting
+$\dot z=0$ in \eqref{eq:bz}--\eqref{eq:bs} with $f_{sl}=1$ recovers
+\eqref{eq:zhur} exactly, because $\frac{16}{3\pi}\big(\chi|\omega_z|+\frac{15\pi}{16}v\big)
+=\frac{16}{3\pi}\chi|\omega_z|+5v$, which is the spin relaxation speed $s_s$.
+The code calls this option ``Adamov coupling''.
+
+\subsection{Why non-dimensionalise}
+By the Buckingham $\Pi$ theorem the response depends on dimensional parameters
+only through dimensionless groups. Two robots with equal groups have identical
+non-dimensional trajectories, so a result is stated once for a family of
+machines, and the groups say which physical balance is changing. The simulator
+integrates the non-dimensional equations directly; dimensional values appear
+only when data enter and leave. Validation check (d) confirms the property: a
+platform with length $\times1.7$, mass $\times2.3$ and $\mu\times1.4$ gives
+coefficients equal to $8\times10^{-16}$ and trajectories equal to
+$2\times10^{-9}$.
+
+%=====================================================================
+\section{Non-dimensionalisation (\code{params.jl})}
+
+\subsection{Reference scales}
+The clock is the open-loop time constant of the $x$ axis on the no-slip model
+with back-EMF cancelled; the speed scale is what grip could produce in that
+time:
+\begin{equation}
+t_x=\frac{m_s(1+4\hat\jmath_w)R^2}{4p_1},\qquad V=\mu g\,t_x,\qquad
+\Omega=V/h,\qquad t=t_x\st t .
+\end{equation}
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule Quantity & Scale & Value at the campaign plant \\ \midrule
+time & $t_x$ & 2.556 s \\
+body velocity & $V=\mu g t_x$ & 12.54 m/s \\
+yaw rate & $V/h$ & 53.36 rad/s \\
+wheel speed & $V/R$ & \\
+roller speed, contact spin & $V/r_r$, $r_r=R-R_a$ & \\
+length, position & $h$ (half-length) & 0.235 m \\
+contact force & $\mu m_s g$ & \\
+wheel torque & $\mu m_s g R$ & \\
+roller torque & $\mu m_s g\, r_r$ & \\
+yaw moment & $\mu m_s g(h+l)$ & \\
+bristle deflection & $\mu/\sigma_0$ (spin: $\mu/\chi\sigma_{0s}$) & \\
+voltage & $V_{\max}$ & 24 V \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Forces are scaled \emph{with} $\mu$, so $\mu$ disappears from every equation and
+a friction limit reads $|\st F_i|\lesssim N_i^*$. This differs from the working
+notes \code{nd_analysis.tex}, which divide by weight alone and carry $\mu$
+explicitly. Because $V$ is large compared with attainable speeds, ND velocities
+are small numbers: the no-load wheel rim speed is
+$\st v_{\mathrm{nl}}=\hat\tau_V/\beta_m=0.1106$. Motion speed is therefore quoted as
+$u=V_0/v_{\mathrm{nl}}$ ($u=0.45$ is 0.62 m/s).
+
+\subsection{Groups and their values}
+Campaign plant: $\mu=0.5$, friction case 2 (low viscous damping), centred COM
+(label \code{c0}).
+
+\begin{longtable}{@{}llrp{0.34\linewidth}@{}}
+\toprule Symbol & Definition & Value & Meaning \\ \midrule \endhead
+$r_m$ & $m/m_s$ & 0.843 & body mass share \\
+$\Lambda$ & $l/h$ & 0.638 & aspect ratio \\
+$\varepsilon_X,\varepsilon_Y$ & $a_X/h,\ a_Y/l$ & 0 & COM offset \\
+$\iota$ & $I_s/[m_sh^2(1+\Lambda)^2]$ & 0.832 & yaw inertia \\
+$\iota_{\mathrm{aug}}$ & $\iota+4\hat\jmath_w$ & 1.096 & with reflected wheel inertia \\
+$\hat\jmath_w$ & $J_w/m_sR^2$ & 0.0660 & wheel inertia \\
+$\hat\jmath_r$ & $n_rJ_r/m_sr_r^2$ & 0.00160 & roller inertia \\
+$\rho,\ \rho_a$ & $R/h,\ R_a/R$ & 0.213, 0.710 & wheel geometry \\
+$\hat\chi,\ \kappa_\chi$ & $\chi/h,\ \chi/r_r$ & 0.0213, 0.345 & contact patch size \\
+$\kappa_s$ & $(1+\Lambda)/[\rho(1-\rho_a)]$ & 26.55 & yaw-scale to roller-scale moment \\
+$K$ & $\mu g t_x^2/h$ & 136.4 & kinematic group (Coriolis, integration of pose) \\
+$\beta_1,\ \beta_2$ & $p_1V/\mu m_sgR^2,\ p_2V/\mu m_sgr_r^2$ & 0.316, 0.197 & wheel and roller viscous drag \\
+$\beta_m$ & $G^2\eta K_tK_bV/R_m\mu m_sgR^2$ & 9.68 & back-EMF damping \\
+$\hat\tau_V,\ \hat\tau_i$ & voltage and current torque limits & 1.071, 1.142 & actuator capacity \\
+$\hat\tau_f$ & motor Coulomb friction & 0.0266 & \\
+$\Pi_b$ & $\mu/\sigma_0Vt_x$ & $9.5\times10^{-6}$ & bristle length over travel distance \\
+$\kappa_\sigma$ & $\sigma_0/\sigma_{0s}$ & 1.505 & spin bristle is slower \\
+$\Pi_\sigma,\Pi_{\sigma s}$ & $\sigma_1V/\mu,\ \sigma_{1s}V/\mu$ & 40.1, 27.6 & bristle micro-damping \\
+$r_s$ & $\mu_s/\mu_c$ & 1.1 & stiction ratio \\
+$\hat v,\hat w$ & Stribeck speeds over $V$ & $8.0\times10^{-4}$ & width of the Stribeck rise \\
+slew & $\dot V_{\max}t_x/V_{\max}$ & 21.3 & voltage rate limit \\
+$\Delta t^*$ & control period over $t_x$ & $3.91\times10^{-4}$ & 1 kHz \\
+\bottomrule
+\end{longtable}
+
+\subsection{COM offset}
+The campaign uses the centred set \code{c0} and four offsets \code{w1}--\code{w4}
+at $(a_X,a_Y)=(\pm77.2,\pm49.3)$ mm. Yaw inertia about the geometric centre
+follows the parallel-axis theorem with the inertia about the mass centre fixed.
+Static normal loads (over $m_sg$) are
+\begin{equation}
+N_i^* = \frac{r_m}{4}\left(1+s_{x,i}\varepsilon_X+s_{y,i}\varepsilon_Y\right)+\frac{1-r_m}{4},
+\qquad s_x=(1,1,-1,-1),\ s_y=(1,-1,1,-1).
+\end{equation}
+These loads are \emph{static}: there is no dynamic load transfer under
+acceleration anywhere in the code.
+
+%=====================================================================
+\section{Plant dynamics (\code{plant.jl})}\label{sec:plant}
+
+\subsection{State}
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule Index & States & Meaning \\ \midrule
+1--3 & $V_x,V_y,\dot\psi$ & body-frame velocity \\
+4 & $\psi$ & heading \\
+5--8 & $\theta_i$ & wheel angle \\
+9--12 & $\omega_i$ & wheel speed \\
+13--16 & $\dot\gamma_i$ & speed of the roller in contact \\
+17--18 & $x,y$ & world position \\
+19--26 & $z_{x,i},z_{y,i}$ & translational bristle deflection \\
+27--30 & $z_{s,i}$ & spin bristle deflection \\
+\bottomrule
+\end{tabular}
+\end{center}
+The input is the four wheel voltages $V_i^*\in[-1,1]$, held constant over each
+control period. Asterisks on states are omitted below; primes denote $d/d\st t$.
+
+\subsection{Contact geometry and slip kinematics}
+The roller angle at the contact is a smoothed sawtooth of the wheel angle, with
+period $\pi/6$ (one roller) and range $\pm15^\circ$:
+\begin{equation}
+\tilde\theta=\tfrac1{12}\,\mathrm{atan2}\big(60\sin12\theta,\;60\cos12\theta+1\big).
+\end{equation}
+The roller lever arms (over $r_r$) and the longitudinal contact shift (over $h$) are
+\begin{equation}
+\hat A=\sin\delta\,\frac{1-\rho_a/\cos\tilde\theta}{1-\rho_a},\quad
+\hat B=-\cos\delta\,\frac{\cos\tilde\theta-\rho_a}{1-\rho_a},\quad
+\hat C=\sin\tilde\theta\cos\delta,\quad
+\Delta_Y=\rho\rho_a\tan\delta\tan\tilde\theta,
+\end{equation}
+with $\delta=(-45,45,45,-45)^\circ$. The contact slip velocity and contact spin are
+\begin{align}
+v_{px} &= V_x-\dot\psi(\Lambda s_y+\Delta_Y)-\omega-\hat A\dot\gamma,\\
+v_{py} &= V_y+\dot\psi\, s_x-\hat B\dot\gamma,\\
+w_z &= \rho(1-\rho_a)\dot\psi-\hat C\dot\gamma .
+\end{align}
+These are linear in the velocities; the nonlinearity here is the periodic
+coefficient variation at the roller-passing frequency.
+
+\subsection{Contact law (one wheel)}
+With regularised magnitudes $V_p=\sqrt{v_{px}^2+v_{py}^2+\epsilon_v^2}$,
+$|w_z|_\epsilon$ and $|z|_\epsilon$:
+\begin{align}
+f_{sl}&=1-\big(1-\min(|z|_\epsilon/r_s,1)\big)^{2/3},\\
+s_t&=f_{sl}\tfrac{8}{3\pi}\kappa_\chi|w_z|+V_p,\qquad
+s_s=\tfrac{16}{3\pi}\kappa_\chi|w_z|+5V_p,\\
+\hat g(s;\hat v)&=1+(r_s-1)e^{-(s/\hat v)^2},\\
+\Pi_b\, z_{x,y}'&=v_{px,py}-\frac{s_t}{\hat g(s_t;\hat v)}z_{x,y}\equiv r_{x,y},\label{eq:bz}\\
+\kappa_\sigma\Pi_b\, z_s'&=\kappa_\chi w_z-\frac{s_s}{\hat g(s_s;\hat w)}z_s\equiv r_s^{\rm spin},\label{eq:bs}\\
+f_{x,y}&=-N^*(z_{x,y}+\Pi_\sigma r_{x,y}),\\
+m_z&=-N^*\hat\chi\lambda_h\big(z_s+\Pi_{\sigma s}\,r_s^{\rm spin}\big),
+\qquad \lambda_h=\tfrac1{1+\Lambda},\ \lambda_l=\tfrac{\Lambda}{1+\Lambda}.
+\end{align}
+
+\subsection{Body, wheel and roller balances}
+\begin{equation}
+M\begin{bmatrix}V_x'\\V_y'\\\dot\psi'\end{bmatrix}=\bm b,\qquad
+M=\begin{bmatrix}1&0&-r_m\Lambda\varepsilon_Y\\0&1&r_m\varepsilon_X\\
+-r_m\lambda_l\varepsilon_Y&r_m\lambda_h\varepsilon_X&\iota(1+\Lambda)\end{bmatrix},
+\end{equation}
+\begin{equation}
+\begin{aligned}
+b_1&=\textstyle\sum f_x+K(\dot\psi V_y+r_m\varepsilon_X\dot\psi^2),\\
+b_2&=\textstyle\sum f_y-K(\dot\psi V_x-r_m\Lambda\varepsilon_Y\dot\psi^2),\\
+b_3&=\textstyle\sum\big[\lambda_hs_xf_y-(\lambda_ls_y+\lambda_h\Delta_Y)f_x+m_z\big]
+-Kr_m\dot\psi(\lambda_h\varepsilon_XV_x+\lambda_l\varepsilon_YV_y).
+\end{aligned}
+\end{equation}
+\begin{align}
+\hat\jmath_w\,\omega_i' &= \tau_i-f_{x,i}-\beta_1\omega_i,\\
+\hat\jmath_r\,\dot\gamma_i' &= -\beta_2\dot\gamma_i-\hat A_if_{x,i}-\hat B_if_{y,i}-\kappa_s\hat C_im_{z,i},\label{eq:roll}\\
+\psi'&=K\dot\psi,\quad \theta_i'=\tfrac{K}{\rho}\omega_i,\quad
+\begin{bmatrix}x'\\y'\end{bmatrix}=K\,R(\psi)\begin{bmatrix}V_x\\V_y\end{bmatrix}.
+\end{align}
+
+\subsection{Motor map}
+\begin{equation}
+\tau_i=\mathrm{clamp}\big(\hat\tau_VV_i^*-\beta_m\omega_i,\,\pm\hat\tau_i\big)
+-\hat\tau_f\tanh(k_s\omega_i).
+\end{equation}
+Armature inductance is neglected. The inverse map used by the mixer is
+$V^*=\mathrm{clamp}\{[\mathrm{clamp}(\tau+\hat\tau_f\tanh(k_s\omega),\pm\hat\tau_i)+\beta_m\omega]/\hat\tau_V,\pm1\}$.
+
+\subsection{Two corrections relative to the legacy code}
+\begin{itemize}
+\item \code{fix_spin_sign}: the roller's contribution to the contact spin rate is
+$-\hat C\dot\gamma$, as in Adamov and Saypulaev (2021),
+$\omega_z=\Omega-\dot\gamma\sin\tilde\theta\cos\delta$. The same sign follows from
+the $\Delta_Y$ term of the slip velocity. With it, the $-\hat Cm_z$ term of
+\eqref{eq:roll} is virtual-power consistent. The legacy code had $+$ in $w_z$
+with $-$ in the roller balance (inconsistent). Until 8 December 2026 this code had
+$+$ in both (consistent, but with the wrong spin rate): the roller balance had been
+changed instead of the spin rate.
+\item \code{fix_yaw_arm}: the yaw moment arm is $p_y+\Delta_Y$, matching the
+contact velocity (\code{run_one.jl} used $p_y$).
+\end{itemize}
+\sloppy Both are on by default.
+\code{fix_spin_sign=false} reproduces the spin rate of \code{run_one.jl}.
+The \code{hybrid_ctrl} plant was corrected on 8 December 2026.
+\code{fix_spin_sign=false, roller_mz_plus=true} reproduces the plant of the results
+quoted in this document.\par\fussy
+
+\subsection{Time scales and stiffness}
+\begin{itemize}
+\item Pre-sliding mode: $\sqrt{\sigma_0g}\approx127$ rad/s ($\approx20$ Hz),
+damping ratio $\zeta_b=\tfrac{\sigma_1}{2}\sqrt{g/\sigma_0}\approx0.06$. Lightly
+damped.
+\item Roller: $t_r/t_x\approx0.008$, a nearly algebraic (singularly perturbed)
+state that sets the free-roller constraint.
+\item Roller passing: $12\,|\omega|/2\pi$ periodic forcing.
+\item Body axes: $t_y/t_x=0.444$, $t_\psi/t_x=0.59$.
+\end{itemize}
+
+%=====================================================================
+\section{The no-slip reduction}
+
+\subsection{Linear design model (\code{design_model})}
+Assume no slip ($v_{px}=v_{py}=0$), roller angle zero, and eliminate $\omega$,
+$\dot\gamma$ and the contact forces. Each axis becomes first order,
+\begin{equation}
+m_k v_k' + d_k v_k = w_k,\qquad
+\begin{aligned}
+m&=\big(1+4\hat\jmath_w,\;1+4\hat\jmath_w,\;\iota_{\mathrm{aug}}(1+\Lambda)\big),\\
+d&=\big(4\beta_1,\;4\beta_1+8\beta_2,\;4\beta_1(1+\Lambda)+8\beta_2\lambda_h\big),
+\end{aligned}
+\label{eq:design}
+\end{equation}
+where the task wrench $w$ maps to wheel torques by
+\begin{equation}
+\bm\tau=T_{W\to\tau}\,w,\quad
+T_{W\to\tau}=\frac14\begin{bmatrix}1&-1&-1\\1&1&1\\1&1&-1\\1&-1&1\end{bmatrix},\quad
+w=T_{\tau\to W}\bm\tau,\quad T_{\tau\to W}T_{W\to\tau}=I_3 .
+\end{equation}
+At \code{c0}: $m=(1.264,1.264,1.796)$, $d=(1.264,2.843,3.034)$. Back-EMF does not
+appear because the mixer cancels it. $L_k(s)=1/(m_ks+d_k)$ is the linear model
+against which nonlinearity is measured. It does not contain the COM coupling
+terms of $M$.
+
+\subsection{Inverse dynamics and utilisation (\code{inverse_util_nd})}
+Given a body velocity $v$ and acceleration $a$:
+\begin{enumerate}
+\item form the body force demand $b(v,a)$ (inertia, COM coupling, Coriolis);
+\item split each contact force into a driving part $F_{\parallel}$ along
+$(\cos\delta,\sin\delta)$ and a bearing-drag part $F_\perp$ along
+$(-\sin\delta,\cos\delta)$;
+\item allocate $F_\parallel$ over four wheels by minimum norm (pseudo-inverse),
+since the problem is redundant;
+\item $f_x=F_\parallel\cos\delta-F_\perp\sin\delta$, then
+$\tau=\hat\jmath_w\omega'+\beta_1\omega+f_x$ with the no-slip wheel speed
+$\omega=V_x-\dot\psi\Lambda s_y+\tan\delta\,(V_y+\dot\psi s_x)$.
+\end{enumerate}
+The three utilisations per wheel are
+\begin{equation}
+\eta_f=\frac{\sqrt{F_\parallel^2+F_\perp^2}}{N^*},\qquad
+\eta_V=\frac{|\tau+\hat\tau_f\mathrm{sgn}\,\omega+\beta_m\omega|}{\hat\tau_V},\qquad
+\eta_I=\frac{|\tau+\hat\tau_f\mathrm{sgn}\,\omega|}{\hat\tau_i},
+\end{equation}
+and $\eta=\max$ over wheels and mechanisms.
+
+\subsection{Corrected: sign of the roller-drag force}
+\label{sec:signbug}
+Found while preparing this document; \textbf{corrected on 8 December 2026}.
+Setting $\dot\gamma'=0$ in \eqref{eq:roll} at $\tilde\theta=0$ and using no slip
+gives
+\begin{equation}
+F_\perp=\beta_2\dot\gamma=-\frac{\beta_2}{\cos\delta}(V_y+\dot\psi s_x),
+\end{equation}
+whereas \code{inverse.jl} used $F_\perp=+\beta_2(V_y+\dot\psi s_x)/\cos\delta$ (and
+the matching terms $\Phi_y,\Phi_\psi$ in the demand). The sign was inherited from
+the legacy utilisation routine, against which it validates exactly.
+
+\begin{center}
+\begin{tabular}{@{}lrrr@{}}
+\toprule Steady lateral cruise, $u=0.45$ & full plant & before & corrected \\ \midrule
+roller-direction force per wheel & $-0.017$ & $+0.014$ & $-0.014$ \\
+torque on wheel 2 & $+0.040$ & $-0.004$ & $+0.035$ \\
+peak $\eta_V$ & 0.518 & 0.471 & 0.508 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Effect on existing results.} All results quoted in this document were
+produced before the correction. The plant, the design model \eqref{eq:design} and
+the computation of $\gh$ and $\gl$ do not use \code{inverse.jl}. It does set the
+\emph{a-priori} numbers (calibrated demand levels, sweep targets, analytic maps)
+and the governor, which acts inside the simulation (52 of 2000 windows of the
+octagon sweep). Over the 41 campaign specs, correcting it shifts peak $\eta_f$ by
+$-0.09$ to $+0.10$ (median 0) and raises peak $\eta_V$ by 0.01--0.04. The saved
+plan \code{m_plan.json} has not been recalibrated.
+
+\subsection{A priori versus measured $\eta_f$}
+The a-priori $\eta_f$ is the \emph{net} force needed by rigid motion. The measured
+\code{etaf_peak} is $|f_i|/N_i^*$ from the bristle states and includes
+roller-passing fluctuation and wheels working against each other. In the lateral
+cruise above the measured time mean is 0.17 against a rigid value of 0.08.
+
+%=====================================================================
+\section{The probe controller (\code{controller.jl})}
+
+\begin{center}
+\begin{tikzpicture}[node distance=6mm and 5mm,
+ b/.style={draw,rounded corners,align=center,font=\footnotesize,minimum height=9mm},
+ a/.style={-{Latex}}]
+\node[b](r){reference\\pose, $v$, $a$};
+\node[b,right=of r](o){pose loop\\+ governor};
+\node[b,right=of o](i){IMC-PI\\+ feedforward};
+\node[b,right=of i](m){mixer, motor\\inverse, slew};
+\node[b,right=of m](p){plant};
+\draw[a](r)--(o); \draw[a](o)--node[above,font=\tiny]{$v_{\rm cmd}$}(i);
+\draw[a](i)--node[above,font=\tiny]{$w$}(m); \draw[a](m)--node[above,font=\tiny]{$V$}(p);
+\draw[a](p.south)--++(0,-6mm)-|(o.south); \draw[a](p.south)--++(0,-6mm)-|(i.south);
+\end{tikzpicture}
+\end{center}
+Feedback is the true state with no noise (``oracle''), so results describe the
+plant and control law, not the estimator.
+
+\subsection{Gains from internal model control}
+For the model $L=1/(ms+d)$, choose $Q=(ms+d)/(\lambda s+1)$. The equivalent
+unity-feedback controller is
+\begin{equation}
+C=\frac{Q}{1-LQ}=\frac{ms+d}{\lambda s}\quad\Longrightarrow\quad
+K_p=\frac{m}{\lambda},\;\;K_i=\frac{d}{\lambda},\qquad
+\frac{v}{v_{\rm cmd}}=\frac{1}{\lambda s+1}.
+\end{equation}
+So the inner PI \emph{is} the IMC controller for $L$ and $Q$. This is what links
+the controller to the measure in Section~\ref{sec:gamma}. Tuned values are
+$\lambda=(98,114,37)$ ms, $N=4$.
+
+\subsection{Outer pose loop}
+\begin{equation}
+v_{\rm cmd}=v_{\rm ff}-K_{\rm pos}\,e_{\rm body},\qquad K_{\rm pos}=\frac{1}{N\lambda^*K},
+\end{equation}
+clamped to $\pm2\,\st v_{\rm nl}$. $N$ separates outer and inner bandwidths.
+
+\subsection{Friction-circle governor}
+Only the position correction is scaled, by the largest $g\in[0,1]$ such that for
+every wheel the force predicted for acceleration $g\cdot\mathrm{corr}/\lambda$
+satisfies $F_\parallel^2+F_\perp^2\le(s_mN^*)^2$ with margin $s_m=0.9$. If the
+state alone exhausts the circle, the feedforward velocity is passed unchanged
+and \code{guard_hit} is flagged. The $\eta_f$ sweeps set $s_m=1.0$ in memory;
+results with 0.9 and 1.0 were identical because it never engaged there.
+
+\subsection{Inner loop}
+With $e=v-v_{\rm cmd}$ and a clamped integral $I$:
+\begin{align}
+w &= w_{\rm ff}-(K_pe+K_iI),\nonumber\\
+w_{\rm ff} &= m\circ a_c+d\circ v_{\rm cmd}+\kappa(v)+w_{\rm COM}(a_c),\\
+a_c &= a_{\rm ref}+K\dot\psi\,J\,v_{\rm cmd},\qquad J v=(v_y,\,-v_x,\,0),\label{eq:ac}\\
+w_{\rm COM}(a) &= \big(-r_m\Lambda\varepsilon_Y a_\psi,\;\; r_m\varepsilon_X a_\psi,\;\;
+-r_m\lambda_l\varepsilon_Y a_x+r_m\lambda_h\varepsilon_X a_y\big),\nonumber
+\end{align}
+where $\kappa(v)$ is the Coriolis and centrifugal wrench of \eqref{eq:kappa},
+evaluated at the \emph{measured} velocity, and $a_{\rm ref}$ is the reference
+world acceleration rotated into the body frame. The listing is in
+Appendix~\ref{app:code}. The anti-windup bound is
+set so the integral can command at most a percentile of measured per-wheel
+torque, split between axes in proportion to capability.
+
+\subsection{Mixer}
+$\tau=T_{W\to\tau}w$; each wheel torque passes the smooth cap
+$\tau/[1+(\tau/\tau_{\rm sat})^8]^{1/8}$, then the motor inverse, then the voltage
+slew limit.
+
+%=====================================================================
+\section{Numerical simulation (\code{sim.jl})}
+\begin{itemize}
+\item \code{FBDF} (variable-order backward differentiation), suited to the stiff
+bristle and roller states; reltol $10^{-9}$, per-state abstol, maximum step one
+control period, forced stops at reference kinks.
+\item A 1 kHz callback at tick $j$: (1) logs the state and the voltage applied
+over the \emph{previous} period, (2) runs the PID (first update at $j=1$), (3)
+runs the mixer and holds the new voltage.
+\item Open-loop mode replaces the controller with a given $V(\st t)$ (used by the
+BLA tests).
+\item Default initial state: all zero except wheel angles 0.1 rad.
+\end{itemize}
+
+\textbf{Log convention.} Because of item (1), the voltage acting on
+$[t_j,t_{j+1}]$ is column $j+1$ of the log. Replay code must respect this
+(Section~\ref{sec:replay}).
+
+\subsection{Validation (\code{validation/VALIDATION.md})}
+\begin{center}
+\begin{tabular}{@{}p{0.52\linewidth}p{0.42\linewidth}@{}}
+\toprule Check & Result \\ \midrule
+right-hand side against legacy, $3\times1000$ states & $4\times10^{-12}$ \\
+controller and mixer fed legacy states & $4\times10^{-13}$ V \\
+inverse utilisation against legacy routine & $5\times10^{-16}$ (shares the sign error) \\
+open loop and $\gh$ against legacy & differ at reltol $10^{-9}$ by the solver's own error; converge as tolerance tightens \\
+similarity (scaled robot) & $2\times10^{-9}$ at reltol $10^{-13}$ \\
+reference kinematics, 41 specs & pass \\
+\bottomrule
+\end{tabular}
+\end{center}
+At the production tolerance, expect about $10^{-5}$ relative accuracy in body
+velocity and $10^{-4}$ in bristle states.
+
+%=====================================================================
+\section{Reference trajectories (\code{refs.jl})}
+
+\subsection{Building blocks}
+The quintic smooth step $S(x)=10x^3-15x^4+6x^5$ has zero first and second
+derivatives at both ends. A pulse is
+$P(t)=S\big(\tfrac{t-t_0}{t_u}\big)-S\big(\tfrac{t-t_0-t_u-t_h}{t_d}\big)$
+(arguments saturated to $[0,1]$), and its integral is closed-form. A reference
+supplies body velocity, heading and position consistently
+($\psi'=K\dot\psi$, position the integral of $K\,R(\psi)v$); acceleration comes
+from automatic differentiation.
+
+\subsection{Families}
+\begin{description}[style=nextline]
+\item[Octagon] Eight straight legs at headings $0,45,\dots,315^\circ$ with fixed
+yaw: ramp, cruise, ramp down, dwell. Cruise carries a lateral ``wiggle''
+$A\sin^3(\pi c)\sin(2\pi n_wc)$, $c\in[0,1]$.
+\item[Crab circle / crab ellipse] Position
+$R(\theta_e)\,[a\cos\phi-a,\ b\sin\phi]$ with fixed heading; $\phi$ accelerates
+smoothly over $T_{\rm warp}$, then advances uniformly.
+\item[Tangent ellipse] Same path, heading along the tangent (no body $V_y$), both
+orbit directions.
+\item[Coupled $V$--$\omega$] A speed pulse along body direction $\delta$ with a
+simultaneous yaw-rate pulse, $\nu=h\dot\psi/V$ fixed.
+\item[Spin--creep] Constant creep speed with a sequence of yaw pulses of
+$\pm1/3,\pm2/3,\pm1$ of the peak.
+\end{description}
+\code{with_rest} adds standstill before or after a reference.
+
+\subsection{The 41 campaign specifications and calibration}
+\begin{center}
+\begin{tabular}{@{}llll@{}}
+\toprule Family & Count & Fixed & Solved knob \\ \midrule
+octagon & 6 & $u\in\{0.2,0.45\}$, levels L/M/H & period \\
+crab circle & 3 & radius 0.2 m, L/M/H & orbit rate \\
+crab ellipse & 8 & $\theta_e\in\{0,45,90,135\}^\circ$, M/H & orbit rate \\
+tangent ellipse & 6 & both directions, L/M/H & orbit rate \\
+coupled $V$--$\omega$ & 16 & 8 directions, $\nu\in\{0.5,1.5\}$, H & peak speed \\
+spin--creep & 2 & creep 0 and 0.05 m/s, H & peak yaw rate \\
+\bottomrule
+\end{tabular}
+\end{center}
+Levels L, M, H mean peak a-priori $\eta=0.30,0.55,0.80$, maximised over time and
+all five COM sets, found by bisection in the logarithm of the knob. Five COM sets
+give 205 runs.
+
+%=====================================================================
+\section{Measures of nonlinearity}
+
+\subsection{Incremental gain and the small-gain condition}\label{sec:gamma}
+The incremental $L_2$ gain of an operator $T$ is
+\begin{equation}
+\|T\|_{\Delta}=\sup_{u_1\ne u_2}\frac{\|Tu_1-Tu_2\|_2}{\|u_1-u_2\|_2}.
+\end{equation}
+Put the true nonlinear plant $N$ in an IMC loop built on $L$ and $Q$. The control
+is $u=Q(r-e_{\rm model})$ with the model error signal $e_{\rm model}=Nu-Lu$. Writing $u=Q\tilde r$, where $\tilde r=r-e_{\rm model}$ is the corrected velocity request,
+\begin{equation}
+\tilde r = r-(N-L)Q\,\tilde r .
+\end{equation}
+By the small-gain theorem (Zames 1966) the loop is incrementally stable if
+\begin{equation}
+\gamma=\|(N-L)Q\|_\Delta<1 .
+\end{equation}
+This is the nonlinearity--feedback measure of Eker and Nikolaou (2002): it asks
+not how nonlinear the plant is in the open, but how much of the nonlinearity this
+linear design actually sees.
+
+\subsection{The plant the PI sees: Coriolis cancellation (default since 8 December 2026)}\label{sec:cancel}
+The body balance of Section~\ref{sec:plant} can be written $M\dot v=F_{\rm contact}-\kappa(v)$ with
+\begin{equation}
+\kappa(v)=\begin{bmatrix}
+-K(\dot\psi\,v_y+r_m\varepsilon_X\dot\psi^2)\\
+\phantom{-}K(\dot\psi\,v_x-r_m\Lambda\varepsilon_Y\dot\psi^2)\\
+\phantom{-}K r_m\dot\psi\,(\lambda_h\varepsilon_X v_x+\lambda_l\varepsilon_Y v_y)
+\end{bmatrix}.\label{eq:kappa}
+\end{equation}
+The feedforward adds $\kappa(v)$ at the measured velocity, so it is part of what
+the PI drives. Split the applied wrench as $u=u'+\kappa(v)$ and define
+\begin{equation}
+N_c:\;u'\mapsto v \quad\text{(plant with the cancellation closed around it)},\qquad
+\gamma=\|(N_c-L)\,Q\|_\Delta .
+\end{equation}
+$L$ and $Q$ are unchanged, and the small-gain loop is the one above with $N_c$ in
+place of $N$. For a no-slip platform with a centred COM, neglecting roller
+inertia, $m\dot v+dv=u'$, so $N_c=L$ and $\gamma=0$. With an offset COM the
+inertial coupling in $M$ remains as mismatch, because $L$ is diagonal.
+
+\paragraph{The command follows the heading.} The velocity command is a motion in
+the world frame. If a probe changes the heading, the same commanded motion has
+different body components. Let $\Delta\psi=\psi-\psi_{\rm rec}$ and let
+$\mathcal R(\Delta\psi)$ take recorded body components to the new body axes
+(yaw unchanged):
+\begin{equation}
+r=\mathcal R(\Delta\psi)\,v_{\rm cmd,rec},\qquad a_r=\mathcal R(\Delta\psi)\,a_{\rm ref,rec},
+\qquad w_{\rm cmd}(r,a_r,\dot\psi)=m\circ a_c+d\circ r+w_{\rm COM}(a_c),
+\end{equation}
+with $a_c=a_r+K\dot\psi\,Jr$. By \eqref{eq:ac} this is the whole feedforward apart
+from $\kappa$. For a no-slip platform with a centred COM, $a_c=\dot r$ and
+\begin{equation}
+m\dot e+d\,e=u'-w_{\rm cmd},\qquad e=v-r,
+\end{equation}
+so it is the \emph{tracking error} that obeys $L$, and $\gamma$ is measured on it:
+$N_c$ is read from here on as the map from the probe-channel wrench to $e$. The
+position correction contained in $v_{\rm cmd,rec}$ and the governor factor are
+kept as recorded (they belong to the outer loop).
+
+Evaluated about the trajectory flown, with the recorded total applied wrench
+$M_{\rm tot}$ (feedforward plus feedback),
+\begin{equation}
+T(\delta)-T(0)=\big(e_\delta-e_0\big)-LQ\,\delta,\qquad e=v-r,
+\end{equation}
+where $e_\delta$ and $e_0$ are the tracking errors of the probed and baseline
+replays.
+
+\textbf{How to read $\gh$.}
+\begin{itemize}
+\item $\gh$ is a maximum over a finite probe set on a finite window, hence a
+\emph{lower bound} on $\gamma$. $\gh<1$ does not prove $\gamma<1$.
+\item The condition is sufficient, not necessary. $\gh>1$ means the guarantee is
+lost, not that the loop is unstable or tracks badly (median tracking error is
+small in all bands).
+\item It concerns the inner IMC loop with the Coriolis cancellation and the
+heading-following command inside it. The position loop, governor, anti-windup and
+the sampling of the feedback are outside the argument.
+\end{itemize}
+
+\subsection{The replay that computes $\gh$ (\code{gamma_hat_nd})}\label{sec:replay}
+For one window starting at $t_0$:
+\begin{enumerate}
+\item \textbf{Recorded wrench.} $M_{\rm tot}(t_j)=T_{\tau\to W}\,
+\tau\big(V_{j+1},\omega(t_j)\big)$, the torque actually commanded at $t_j$. The
+replay reads it only at those instants, so in effect it is held, not ramped.
+\item \textbf{Replay.} Restart the full plant from the complete state $x(t_0)$.
+Each millisecond apply
+\begin{equation}
+u_k=\underbrace{M_{\rm tot}(t_k)+q_k}_{\text{recorded}+Q\delta}
++\underbrace{\Delta\kappa_k}_{\text{cancellation}}+\underbrace{\Delta w_{{\rm cmd},k}}_{\text{command}}
+\end{equation}
+with $\Delta\kappa=\kappa(v)-\kappa(v_{\rm rec})$ and
+$\Delta w_{\rm cmd}=w_{\rm cmd}(r,a_r,\dot\psi)-w_{\rm cmd}(v_{\rm cmd,rec},a_{\rm ref,rec},\dot\psi_{\rm rec})$,
+through $T_{W\to\tau}$, the motor inverse (with current $\omega$) and the slew
+limit. In the baseline replay both added terms are nearly zero. $Q$ is written as
+$Q(s)=b_1+\frac{c}{s+1/\lambda}$, $b_1=m/\lambda$, $c=d/\lambda-m/\lambda^2$, and
+discretised exactly for an input held over one period $T$:
+$q_k=c\,x_k+b_1\delta_k$, $x_{k+1}=e^{-T/\lambda}x_k+\lambda(1-e^{-T/\lambda})\delta_k$.
+The linear reference $y^L=LQ\delta$ is the design model, also discretised exactly,
+driven by the same samples:
+$y^L_{k+1}=e^{-dT/m}y^L_k+\frac{1-e^{-dT/m}}{d}\,q_k$.
+\item \textbf{Baseline} $\delta=0$ gives $v_0$. Its mismatch with the recorded
+velocity is the \textbf{fidelity}
+$\mathrm{fid}=\mathrm{rms}(v_0-v_{\rm rec})/\mathrm{rms}(v_{\rm rec})$.
+\item \textbf{Probes} give $v_\delta$. With $S=\mathrm{diag}(1,1,1+\Lambda)$
+(yaw expressed as a speed at the lever $h+l$), on a 500 Hz grid,
+\begin{equation}
+\gh=\max_{\delta}\frac{\mathrm{rms}\big[S\,((v_\delta-r_\delta)-(v_0-r_0)-y^L)\big]}
+{\mathrm{rms}\,[S\,\delta]} .
+\end{equation}
+\item \textbf{Rejection.} A probe is discarded if its count of control ticks at
+98\,\% of the voltage, current or slew limit exceeds the baseline's by more than
+2\,\% of all ticks. This keeps actuator saturation from being counted as plant
+nonlinearity.
+\end{enumerate}
+
+\textbf{Probe set (46).} $\delta$ is a velocity perturbation of amplitude
+$a\,V_{0w}$, where $V_{0w}$ is the window's peak reference speed (floor 0.05 m/s);
+yaw uses $a V_{0w}\lambda_h$.
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule Type & Settings & Number \\ \midrule
+multisine, 5 tones & bands 0.1--3, 3--10, 10--30 Hz; $a\in\{0.01,0.05,0.2\}$; axes $x$, $y$, $\psi$, all & 36 \\
+step & at 0.1 s, $a=0.05$, all axes & 1 \\
+chirp & 0.1 to 12 Hz over 2 s, $a=0.05$ & 1 \\
+single sine at $f^*$ & worst frequency of $\gl$; $a\in\{0.01,0.05\}$; 4 axis sets & 8 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{The alignment fix.} Until 7 December 2026 step 1 paired $\omega(t_j)$ with
+$V_j$, lagging the applied wrench by 1 ms. Fidelity was typically 0.01--0.07; with
+\code{ff_align=true} (default) it is mostly below $10^{-4}$.
+\code{ff_align=false} reproduces the old numbers.
+
+\textbf{The discretisation change.} Until 8 December 2026 $Q$ used forward Euler
+at 1 ms and $LQ\delta$ was a separate backward-Euler filter of $\delta$ at 2 ms.
+The mismatch gave a perfectly linear plant a false gain of about 0.005--0.015 in
+$x,y$ and up to 0.04 in yaw. \code{q_exact=false} reproduces the old numbers.
+\emph{All campaign results quoted in this document were computed that way.}
+
+\textbf{The cancellation and command changes.} Until 8 December 2026 neither
+$\Delta\kappa$ nor $\Delta w_{\rm cmd}$ was applied and $v$ was compared directly,
+so the Coriolis coupling excited by a probe was counted as mismatch.
+\code{cancel=false} reproduces that; \code{cancel=true, follow_cmd=false} applies
+only $\Delta\kappa$ and compares $v$. Both are on by default.
+\emph{All campaign results quoted in this document were computed with neither.}
+
+\subsection{Rest protocol (\code{gamma_hat_rest_nd})}
+At standstill relative fidelity divides by nearly zero and the probe scale is
+arbitrary. Rest windows therefore use amplitudes
+$a\in\{0.01,0.03,0.1,0.3,1\}\times v_{\rm str}$ (90 probes), report
+$\gh(a)$ and its maximum, and use the absolute error
+$\mathrm{fid}_{\rm abs}=\mathrm{rms}(v_0-v_{\rm rec})/v_{\rm str}$. The
+cancellation is active here too, but $\kappa$ is quadratic in velocity and nearly
+vanishes at rest. The dependence
+on $a$ is the signature of pre-sliding hysteresis.
+
+\subsection{Linear reference $\gl$ (\code{gamma_lin_nd})}
+Linearise the 23 mechanical states $(v,\omega,\dot\gamma,z)$ at the window-start
+state and voltage by automatic differentiation, with wheel angles frozen, and fold
+in the motor inverse $V=\tau/\hat\tau_V+\beta_m\omega/\hat\tau_V$. This gives
+$\dot x=A_{\rm eff}x+B_{\rm eff}u$. Closing the cancellation around it gives
+\begin{equation}
+A_{\rm cl}=A_{\rm eff}+B_{\rm eff}\,\frac{\partial\kappa}{\partial v}\Big|_{v(t_0)}C_v,
+\qquad G_w(s)=C_v\,(sI-A_{\rm cl})^{-1}B_{\rm eff},
+\end{equation}
+from $u'$ to body velocity ($C_v$ picks $v$ out of $x$). For the following command
+(\code{follow_augment}) the heading change is added as a state,
+$\dot{\Delta\psi}=K\,\delta\dot\psi$, the linearised command wrench
+$\frac{\partial w_{\rm cmd}}{\partial\Delta\psi}\Delta\psi+
+\frac{\partial w_{\rm cmd}}{\partial\dot\psi}\delta\dot\psi$ is fed back through
+$B_{\rm eff}$, and the output becomes
+$e=\delta v-J\,v_{\rm cmd}(t_0)\,\Delta\psi$. A linearisation frozen in time cannot
+carry an accelerating command, so $v_{\rm cmd}$ is frozen with $a_c=0$; a no-slip
+centred platform then gives $G_w=L$ exactly (checked numerically to
+$6\times10^{-16}$). $G_w(s)$ is the resulting map from $u'$ to $e$, and
+\begin{equation}
+\gl=\max_{f}\ \bar\sigma\Big(S\,\big[G_w(j\omega)-L(j\omega)\big]\,Q(j\omega)\,S^{-1}\Big)
+\end{equation}
+over 40 logarithmic frequencies from 0.05 to 30 Hz. It is the same quantity as
+$\gamma$ for a time-invariant linearisation. Limits: one operating point per
+window, which need not be an equilibrium or stable; at true standstill the contact
+has zero DC gain while $LQ(0)=1$, giving $\gl\approx1$ by construction.
+
+\subsection{The ratio $\rho_\gamma=\gh/\gl$}
+$\rho_\gamma$ compares what the finite-amplitude probes see along the real motion
+with what a local linear model predicts. $\rho_\gamma\gg1$ indicates behaviour the
+linearisation misses. It is a screening number, not a bound: $\gh$ is a lower
+bound and $\gl$ is frozen at the start. It is meaningless for speed-up-from-rest
+windows, whose start state is standstill. Four cells are reported:
+$(\gl\lessgtr1)\times(\gh\lessgtr1)$. (Not to be confused with the geometry ratio
+$\rho=R/h$.)
+
+\subsection{Best linear approximation (BLA)}
+An open-loop, steady-state test (Pintelon and Schoukens 2012) that uses no
+replay. Excite a periodic system with a random-phase multisine on only some
+frequency lines; a linear time-invariant system responds only on those lines, so
+power on the others is nonlinear (or noise) distortion.
+\begin{itemize}
+\item Base period $f_0=0.1$ Hz; excited lines $k\equiv1\pmod4$ up to 10 Hz;
+detection lines: odd $k\equiv3\pmod4$ and even $k$. Six periods, two discarded.
+\item A constant voltage holding the operating velocity is found from a
+closed-loop run followed by four DC corrections; the multisine is added to it.
+\item Reported: $10\log_{10}(P_{\rm detect}/P_{\rm excited})$ on the driven axis,
+with clipping, drift and periodicity checks.
+\item Only the period \emph{mean} is removed. A per-period linear detrend (used by
+the older dimensional script) leaks excited lines into detection lines: an exactly
+linear signal then reads $-2$ to $-44$ dB.
+\item Caveat: roller-passing makes the plant periodically time-varying, which also
+places power on unexcited lines unless filtered.
+\end{itemize}
+
+\subsection{Window descriptors (\code{metrics.jl})}
+\begin{longtable}{@{}p{0.33\linewidth}p{0.62\linewidth}@{}}
+\toprule Column & Definition \\ \midrule \endhead
+\code{u_mean}, \code{u_max} & reference speed over $v_{\rm nl}$ \\
+\code{nu_med} & median $h|\dot\psi|/V$ (capped at 50) \\
+\code{beta_mean_deg}, \code{beta_span_deg} & speed-weighted direction and its spread \\
+\code{Pia_cmd}, \code{Pia_ach} & peak commanded and achieved $|v'|$ (grip-demand $\Pi_a$; achieved uses a 20 ms average) \\
+\code{Pic_max} & peak Coriolis demand $K|\dot\psi|\,|v|$ \\
+\code{eta_prior_peak}, \code{_mech}, \code{_wheel} & a-priori utilisation (see Section~\ref{sec:signbug}) \\
+\code{etaf_peak}, \code{etaf_t90} & measured friction utilisation; fraction of time above 0.9 \\
+\code{slip_peak_over_vstr} & fastest-wheel slip over Stribeck speed \\
+\code{stick_frac} & fraction with the \emph{slowest} wheel below $v_{\rm str}$ (near 1 almost always; not a rest detector) \\
+\code{wheel_ref_crossings} & reference wheel-speed sign changes \\
+\code{ev_nd} & RMS velocity tracking error over $V_{0w}$ \\
+\code{ride_v}, \code{_i}, \code{_s} & fraction of ticks at the voltage, current, slew limit \\
+\code{gov_active}, \code{guard} & governor activity \\
+\code{bin} & \code{governed} (any of the above $>5\,\%$), else \code{poor_track} (\code{ev_nd}$>0.05$), else \code{tracks} \\
+\bottomrule
+\end{longtable}
+
+%=====================================================================
+\section{Campaign and sweeps}
+
+\subsection{Windows and classes}
+Each trajectory phase (ramp, cruise, hold, dwell, orbit quarter) becomes windows
+of 0.5--2 s: longer phases are tiled, shorter ones widened. Each is classified
+from the \emph{reference} before scoring:
+\begin{description}[style=nextline]
+\item[rest] combined reference speed below 0.05 m/s (rest protocol);
+\item[spin] yaw above that floor with translation at most 0.05 m/s;
+\item[motion] everything else;
+\item[mixed] a widened dwell that overlaps its neighbouring ramps (kept apart).
+\end{description}
+Classes are never pooled. Runs ending at rest get 1.5 s of trailing standstill;
+the cold start is scored once per COM.
+
+\subsection{Execution and outputs}
+\code{run_m.sh} starts one single-threaded process per (COM, shard). Plan entries
+are assigned to shards by estimated cost in snake order. Outputs per run:
+\code{windows_shard*.csv}, \code{runs_shard*.csv} and a 100 Hz dimensional dump;
+file headers record the git commit and SHA-256 of data and plan.
+\code{m_aggregate.py} writes \code{m_windows.csv}, \code{m_runs.csv} and
+\code{m_summary.md}.
+
+\subsection{Friction-utilisation sweeps}\label{sec:sweeps}
+All on \code{c0}; each solves one knob so the peak a-priori $\eta_f$ equals a
+target up to 1.
+\begin{center}
+\begin{tabular}{@{}p{0.2\linewidth}p{0.48\linewidth}p{0.24\linewidth}@{}}
+\toprule Script & Motion & Solved knob \\ \midrule
+\code{etaf_sweep} & speed $u=0.3\pm0.2$ sinusoid, fixed heading & frequency \\
+\code{etaf_family} & octagon; coupled $V$--$\omega$ and spin with hold $\eta_{V,I}\le0.8$ & period or ramp time \\
+\code{etaf_octf} & octagon, cruise 2 s and dwell 0.6 s fixed, $u$ from 0.05 to 0.75 & ramp time \\
+\code{etaf_circle} & constant-speed crab circle (no speed-changing acceleration) & radius \\
+\code{etaf_map}, \code{etaf_lowaccel} & analytic maps only & -- \\
+\bottomrule
+\end{tabular}
+\end{center}
+\code{etaf_map.jl} also has a column-order error in the printout of its
+steady-turning section; the CSV it writes is correct.
+
+%=====================================================================
+\section{Results as of 7 December 2026}
+All values use the corrected replay (\code{v3/} and \code{*_aligned/}). Sweep
+targets are a-priori values subject to Section~\ref{sec:signbug}. All were also
+computed with the earlier contact spin sign (Section~\ref{sec:plant}).
+
+\subsection{Campaign (205 runs, 2870 windows)}
+\begin{center}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule Class & windows & median $\gh$ & share $>1$ & median $\rho_\gamma$ \\ \midrule
+motion & 2210 & 0.71 & 33\,\% & 0.58 \\
+spin & 190 & 0.51 & 21\,\% & 0.38 \\
+rest & 390 & 1.17 & 59\,\% & 0.93 \\
+mixed & 80 & 1.39 & 69\,\% & 1.05 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}
+\begin{tabular}{@{}lrr@{}}
+\toprule Motion windows by family & median $\gh$ & share $>1$ \\ \midrule
+octagon & 1.00 & 50\,\% \\
+coupled $V$--$\omega$ & 0.70 & 5\,\% \\
+tangent ellipse & 0.57 & 13\,\% \\
+spin--creep & 0.55 & 0\,\% \\
+crab circle & 0.54 & 21\,\% \\
+crab ellipse & 0.50 & 13\,\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+\item Octagon axis legs: $\gh\approx0.5$--0.6. Diagonal legs: 1.4 (cruise), 2.5
+(ramps), with 78--94\,\% above 1.
+\item COM offset barely changes motion windows (medians 0.70--0.72) and matters
+more at rest (1.02--1.35).
+\end{itemize}
+
+\subsection{Sweeps}
+Constant-speed circle, median steady $\gh$:
+\begin{center}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule $u$ \textbackslash\ target $\eta_f$ & 0.35 & 0.5 & 0.7 & 0.85 & 1.0 \\ \midrule
+0.1 & 1.59 & 2.51 & 1.96 & 1.82 & 2.14 \\
+0.2 & 1.14 & 0.72 & 1.25 & 0.95 & 1.44 \\
+0.3 & 0.68 & 0.66 & 0.72 & 0.67 & 1.58 \\
+0.45 & 0.85 & 0.92 & 0.80 & 0.95 & 1.26 \\
+0.6 & 1.01 & 1.02 & 0.93 & 1.02 & 1.13 \\
+\bottomrule
+\end{tabular}
+\end{center}
+At target 1.0 there is a modest rise, clearest at $u=0.3$ (no voltage clipping);
+$u=0.45$ and 0.6 clip about 21\,\% and 50\,\% of the time there.
+
+Octagon with fixed cruise time, median $\gh$ by speed:
+\begin{center}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule Phase \textbackslash\ $u$ & 0.05 & 0.1 & 0.2 & 0.3 & 0.45 & 0.6 & 0.75 \\ \midrule
+axis cruise & 1.24 & 0.34 & 0.39 & 0.50 & 0.78 & 1.01 & 1.09 \\
+diagonal cruise & 7.56 & 7.75 & 3.92 & 2.15 & 3.90 & 4.00 & 1.95 \\
+diagonal ramp-down & 2.53 & 3.75 & 1.32 & 0.69 & 0.57 & 0.88 & 1.14 \\
+diagonal ramp-up & 1.41 & 0.68 & 0.43 & 0.48 & 0.55 & 0.90 & 1.23 \\
+axis ramp-up & 1.93 & 1.00 & 0.37 & 0.30 & 0.32 & 0.32 & 0.52 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+\item Raising $\eta_f$ through acceleration does not by itself produce a
+linear-to-nonlinear flip; ramp $\gh$ is flat or falls.
+\item The direction of motion dominates: sinusoid sweep $\gh$ is 0.32--0.45 at
+$0^\circ$, 4.1--4.8 at $45^\circ$, 0.50--0.68 at $90^\circ$.
+\item \emph{Hypothesis, untested:} at $45^\circ$ two wheels have near-zero rolling
+speed and sit in the Stribeck/pre-sliding transition.
+\end{itemize}
+
+\subsection{BLA against $\rho_\gamma$ (nine steady points, \code{c0})}
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule Points & $\rho_\gamma$ (corrected) & BLA distortion \\ \midrule
+axis cruises, turning, spin (5) & 0.12--0.47 & $-36$ to $-55$ dB \\
+diagonal cruises (4) & 2.7--4.9 & $-20$ to $-23$ dB \\
+\bottomrule
+\end{tabular}
+\end{center}
+The two screens agree in ranking. Spin has $\gh=1.3$ while BLA-linear: $\gh>1$ can
+come from a linear mismatch with $L$ (here $\gl=2.9$), not only from nonlinearity.
+(These values predate the Coriolis cancellation of Section~\ref{sec:cancel}, which
+removes most of that mismatch; see the pilot below.)
+
+\subsection{Effect of the new definition: pilot, 8 December 2026}
+Seven windows on \code{c0}, all with exact discretisation, one initial wheel
+angle. ``Old'': neither term; ``fixed'': cancellation only; ``new'': cancellation
+and following command (default). Data are in\\
+\code{results/m_series_claude/follow_cmd_pilot/}.
+\begin{center}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule & \multicolumn{3}{c}{$\gh$} & \multicolumn{3}{c}{$\gl$} \\
+Window & old & fixed & new & old & fixed & new \\ \midrule
+octagon $0^\circ$ cruise & 0.57 & 0.22 & 0.22 & 1.27 & 1.40 & 1.39 \\
+octagon $45^\circ$ cruise & 1.20 & 1.38 & 1.27 & 1.73 & 0.42 & 0.42 \\
+octagon $45^\circ$ speed-up & 7.02 & 7.38 & 7.02 & 1.00 & 1.00 & 1.00 \\
+circle, first quarter & 0.40 & 0.87 & 0.87 & 1.34 & 0.35 & 0.35 \\
+spin, slow hold & 0.60 & 0.78 & 0.78 & 0.89 & 0.48 & 0.48 \\
+spin, fast hold & 1.33 & 0.38 & 0.38 & 2.84 & 0.21 & 0.21 \\
+octagon, final rest & 0.93 & 0.93 & 0.93 & 1.17 & 1.17 & 1.17 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The rise of $\gh$ from old to new in some windows is not yet explained. The eight
+single-sine probes follow the worst frequency of $\gl$, so the probe sets are not
+identical. The campaign tables above have not been recomputed.
+
+%=====================================================================
+\section{Limitations}
+\begin{enumerate}
+\item Quoted results predate the corrections to the contact spin rate
+(Section~\ref{sec:plant}) and to the roller-drag sign (Section~\ref{sec:signbug});
+the size of their effect on $\gh$ has not been measured.
+\item $\gh$ is a lower bound; convergence with the probe set is unchecked.
+\item Single-window $\gh$ changes by a factor of 0.75--2.5 with the initial wheel
+angle. Average over wheel angle before comparing individual windows.
+\item $\gl$ uses one linearisation per window.
+\item The command follows the heading, but the position correction and governor
+factor are held as recorded (Section~\ref{sec:cancel}).
+\item Static normal loads (no load transfer). \code{plan.tex} describes measured
+$\eta_f$ with load-transferred $N_i(t)$; the code does not do that.
+\item Noise-free, perfect-state feedback; one plant ($\mu=0.5$, friction case 2).
+\item Contact regularisations are comparable to the pre-sliding threshold, so
+very-low-speed behaviour may be partly numerical.
+\item \code{plan.tex} states that $\gh<1$ guarantees adequacy; given item 2 that
+is too strong.
+\end{enumerate}
+
+%=====================================================================
+\section{Running the code}
+From \code{NonDimensionalAnalysis/}, with
+\code{OPENBLAS_NUM_THREADS=1 JULIA_NUM_THREADS=1}:
+\begin{verbatim}
+julia --project=. -t 1 nd_sim_claude/campaign/calibrate.jl
+SMOKE=1 nd_sim_claude/campaign/run_m.sh
+NPROC=14 NSH=5 OUT=v4 nd_sim_claude/campaign/run_m.sh
+julia --project=. -t 1 nd_sim_claude/validation/v_a_rhs.jl
+\end{verbatim}
+\code{run_m.sh} writes to \code{v2/} unless \code{OUT} is set; give a new name to
+avoid overwriting (\code{v3/} holds the earlier definition). The sweep scripts take
+\code{ND_SUFFIX} for the same purpose; \code{rest_campaign.jl} and
+\code{bla_pilot.jl} write to fixed folders. Minimal use of the library:
+\begin{verbatim}
+include("nd_sim_claude/src/NDSim.jl"); using .NDSim
+p   = NDParams(load_base(); mu=0.5, friction_case=2, aX=0.0, aY=0.0)
+ref = make_ref(:octagon, knobs, p)          # knobs are non-dimensional
+c   = PIDCT_ND(p, load_tuning())
+rec = simulate_nd(p, ref, ref.T; controller=c)
+g   = gamma_hat_nd(p, rec, c.lam, t0, W, V0w)   # t0, W in t*
+\end{verbatim}
+
+%=====================================================================
+\appendix
+\section{Code for verification}\label{app:code}
+Read directly from the source files; line numbers are those of the files.
+\subsection*{Feedforward and feedback (\code{controller.jl}, \code{step!})}
+\lstinputlisting[firstline=89,lastline=108,firstnumber=89]{../src/controller.jl}
+\subsection*{Cancellation, command wrench and $\gl$ (\code{gamma.jl})}
+\lstinputlisting[firstline=20,lastline=110,firstnumber=20]{../src/gamma.jl}
+\subsection*{Replay}
+\lstinputlisting[firstline=168,lastline=253,firstnumber=168]{../src/gamma.jl}
+\subsection*{Recorded wrench and $\gh$}
+\lstinputlisting[firstline=269,lastline=345,firstnumber=269]{../src/gamma.jl}
+
+%=====================================================================
+\begin{thebibliography}{9}
+\bibitem{cdw} C. Canudas de Wit, H. Olsson, K. J. \AA str\"om, P. Lischinsky,
+``A new model for control of systems with friction,'' \emph{IEEE Trans. Autom.
+Control} 40(3), 1995.
+\bibitem{mindlin} R. D. Mindlin, ``Compliance of elastic bodies in contact,''
+\emph{J. Appl. Mech.} 16, 1949.
+\bibitem{contensou} P. Contensou, ``Couplage entre frottement de glissement et
+frottement de pivotement dans la th\'eorie de la toupie,'' in \emph{Kreiselprobleme
+/ Gyrodynamics}, Springer, 1963.
+\bibitem{zhuravlev} V. Ph. Zhuravlev, ``The model of dry friction in the problem of
+the rolling of rigid bodies,'' \emph{J. Appl. Math. Mech.} 62(5), 1998.
+\bibitem{zames} G. Zames, ``On the input--output stability of time-varying nonlinear
+feedback systems,'' \emph{IEEE Trans. Autom. Control} 11, 1966.
+\bibitem{morari} M. Morari, E. Zafiriou, \emph{Robust Process Control},
+Prentice Hall, 1989.
+\bibitem{eker} S. A. Eker, M. Nikolaou, ``Linear control of nonlinear systems:
+interplay between nonlinearity and feedback,'' \emph{AIChE J.} 48(9), 2002.
+\bibitem{ps} R. Pintelon, J. Schoukens, \emph{System Identification: A Frequency
+Domain Approach}, 2nd ed., Wiley--IEEE Press, 2012.
+\end{thebibliography}
+\noindent\small These references are cited from general knowledge, not checked
+against the originals; verify the bibliographic details before using them in a
+paper.
+
+\end{document}

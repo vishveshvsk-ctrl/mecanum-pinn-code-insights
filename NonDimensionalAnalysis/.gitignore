@@ -3,3 +3,4 @@ tools/
 *.aux
 *.log
 *.out
+results/m_series/raw/

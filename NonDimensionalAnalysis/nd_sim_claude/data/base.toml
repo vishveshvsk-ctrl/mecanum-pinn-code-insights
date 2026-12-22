@@ -1,0 +1,65 @@
+# Frozen dimensional inputs of nd_sim_claude. Provenance: PROVENANCE.md.
+
+[environment]
+g = 9.81                     # m/s^2
+
+[platform.geometry]
+h  = 0.235                   # half-length (m)
+l  = 0.15                    # half-width (m)
+R  = 0.05                    # wheel outer radius (m)
+Ra = 0.0355                  # roller axle distance (m)
+
+[platform.mass]
+m        = 30.0              # platform mass (kg)
+m_wheel  = 1.4               # per wheel (kg)
+J_wheel  = 5.87e-3           # kg m^2
+J_roller = 1.0e-6            # kg m^2
+Is       = 4.42              # inertia about the geometric centre at the as-built COM (kg m^2)
+
+[platform.com_offset]        # as-built; the campaign overrides (aX, aY), Is follows parallel axis
+aX = 1.6e-2
+aY = -2.6e-2
+
+[platform.viscous]           # selected by friction case
+p1_case1 = 0.11
+p2_case1 = 5.78e-3
+p1_case2 = 0.011
+p2_case2 = 5.78e-4
+
+[platform.contact]
+rollers_per_wheel = 12
+chi        = 0.005           # contact-patch radius (m)
+Max_torque = 10.0            # mixer smooth torque cap (N m)
+
+[friction]                   # LuGre-Adamov
+sigma0         = 1640.0      # 1/m
+sigma1         = 1.6         # s/m
+sigma0_s       = 1090.0      # 1/m
+sigma1_s       = 1.1         # s/m
+stiction_ratio = 1.1
+v_str          = 0.01        # m/s
+w_str          = 0.01        # spin Stribeck scale (m/s)
+eps_reg_v      = 1.0e-4      # legacy eps_reg applied to |Vp| (m/s)
+eps_reg_w      = 1.0e-4      # legacy eps_reg applied to |wz| (rad/s)
+eps_z          = 1.0e-9      # bristle-norm regulariser sqrt(1e-18) (m)
+
+[motor]
+Kt     = 0.0335
+Kb     = 0.0335
+G      = 25.837912087912087  # 9405/364
+Ra     = 2.0
+i_max  = 12.8
+V_max  = 24.0
+dV_max = 200.0               # V/s
+eta    = 0.9
+tau_f  = 0.01
+sign_steepness = 200.0       # tanh(k*omega_motor), s/rad
+
+[controller]                 # PID-CT cascade constants
+a_cap_mu05    = [2.93, 2.86, 9.62]   # capability accelerations at mu = 0.5 (m/s^2, m/s^2, rad/s^2)
+safety_margin = 0.9
+p95_ct        = 4.778        # 2*2.389 N m per wheel (anti-windup, computed-torque variant)
+p95_fb        = 5.279
+vcmd_clamp_vnl = 2.0         # velocity-command backstop in units of the no-load speed
+f_mix_hz      = 1000.0
+f_pid_hz      = 1000.0

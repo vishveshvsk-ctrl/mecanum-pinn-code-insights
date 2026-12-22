@@ -5,6 +5,7 @@
 \usepackage{array}
 \usepackage{enumitem}
 \usepackage{hyperref}
+\newcommand{\st}[1]{{#1}^{*}}
 
 \title{Simulation Plan: Nonlinearity Envelopes of the LuGre--Adamov Mecanum Plant}
 \author{Vishvesh Koranne}
@@ -61,25 +62,69 @@ $\hat\tau_f$. The full factorial is $3\times(1 + 2\times8)\times2\times2 = 204$ 
 preliminary sensitivity study (P5) is expected to prune it.
 
 \subsection{Motion set (inner loop)}
-For a given plant set, a motion is fixed by $V_0$, $\Omega_0$, $T$, the
-translation direction $\beta$ in the body frame, and the waveform. In
+For a given plant set, a motion is fixed by $V_0$, $\Omega_0$, its peak
+acceleration $a_{\mathrm{peak}}$, the translation direction $\beta$ in the body
+frame, and the waveform. In
 non-dimensional form the independent motion axes are
 \begin{gather*}
 u = \frac{V_0}{v_{\mathrm{nl}}}\ \text{(speed vs.\ actuator)},\qquad
 \nu = \frac{h\Omega_0}{V_0}\ \text{(rotation share)},\\
-\Pi_a = \frac{V_0}{\mu g T}\ \text{(acceleration demand)},\qquad
+\Pi_a = \frac{a_{\mathrm{peak}}}{\mu g}\ \text{(peak acceleration demand)},\qquad
 \beta\ \text{(direction)},
 \end{gather*}
 plus the waveform class. Every other motion group in \texttt{nd\_analysis.tex}
 follows from these and the plant set: e.g.\
 $\Pi_c = \nu\,u^2\,v_{\mathrm{nl}}^2/(\mu g h)$, $\beta_m = \hat\tau_V\,u/\mu$,
-$\Pi_b$, $\hat v$, $\hat\omega_b$. The translation direction spans the full circle,
+$\Pi_t$, $\beta_1$, $\beta_2$, $\Pi_b$, $\hat v$, $\hat\omega_b$. The translation direction spans the full circle,
 $\beta \in [0^\circ, 360^\circ)$ in $15^\circ$ steps (24 directions), and the yaw
 rate is signed ($\pm\nu$). The full circle is needed because the mecanum plant is
 anisotropic (Tier C found cross-coupling near 1 at the lateral cap) and an
 off-centre COM breaks the plant's mirror symmetries, so no quadrant can be
 inferred from another. P3 uses $45^\circ$ steps to locate sharp features; the
 main sweep refines around them.
+
+\subsection{Time scaling (fixed convention)}
+Defined in \texttt{nd\_analysis.tex}, Section ``Time scales''.
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Clock.} $t = t_x\st t$, with $t_x = \tilde mR^2/(4p_1)$ the
+    $x$-axis open-loop time constant computed from each plant set's own
+    parameters (0.256\,s in friction case 1, 2.56\,s in case 2). It is a plant
+    quantity: constant within a plant set, varying with it.
+  \item \textbf{Other axes.} $t_y = t_x/(1+2q) = 0.444\,t_x$ and
+    $t_\psi = t_x\,\iota_{\mathrm{aug}}/[(1+4\hat\jmath_w)(1+2q\lambda_h^2)]
+    = 0.595\,t_x$, with $q = (p_2/p_1)(R/r_r)^2 = 0.625$: fixed plant-constant
+    ratios on the same clock ($t_\psi/t_x$ rises $\approx$4\% at $3\times$ COM
+    offset).
+  \item \textbf{Tied groups.} The inertial coefficient
+    $\Pi_t = V_0/(\mu gt_x) = 4\beta_1/(1+4\hat\jmath_w)$ and $\beta_2 = q\beta_1$
+    follow from $u$, $\mu$ and the plant set; they are not swept.
+  \item \textbf{$\Pi_a$ is a motion quantity}, not a coefficient of the equations:
+    it is varied as a motion axis and observed in simulation
+    ($\Pi_a = \Pi_t\max|\st{\dot V}|$).
+  \item \textbf{Reported per plant set} (values of non-$t_x$ constants on the
+    clock): $\hat\omega_b = t_x\sqrt{\sigma_0g}$ (32.5 / 325),
+    $V_{\max}/(\dot V_{\max}t_x)$ (0.47 / 0.047), $\Pi_b$. Cross-set comparisons
+    use $\Pi_a$ and the motion groups, not $\st t$ directly.
+\end{enumerate}
+
+\subsection{Acceleration demand is not set by $\Pi_a$ alone}
+\begin{itemize}[itemsep=2pt]
+  \item \textbf{Per-axis demand} follows from $(\Pi_a, \beta, \nu)$:
+    $a_x = \Pi_a\mu g\cos\beta$, $a_y = \Pi_a\mu g\sin\beta$,
+    $\alpha = \nu\Pi_a\mu g/h$; each is reported as a utilisation of that axis's
+    capacity, $a_k/a_{\mathrm{cap},k}$, since the axes have different capacities.
+  \item \textbf{Velocity terms} add to the wheel load: Coriolis ($\Pi_c$), the
+    centripetal COM load ($\Pi_\omega$), drag ($\beta_1$, $\beta_2$), and the
+    back-EMF reduction of the available torque. The per-wheel utilisation
+    $\eta = \max_i(\eta_{f,i},\eta_{V,i},\eta_{I,i})$ combines them; low per-axis
+    demand does not imply low $\eta$, since all wheels serve all axes.
+  \item \textbf{Two distances from the linear regime}: from saturation ($\eta$,
+    high demand) and from stick (slip speed relative to $v_{\mathrm{str}}$,
+    velocity reversals; low demand). Tipping is therefore expected as a band in
+    $\Pi_a$ whose edges move with $u$, $\nu$, $\beta$ and the waveform class.
+  \item \textbf{Commanded and achieved $\Pi_a$} are both logged per axis; the gap
+    (governor scaling, slip) is itself a nonlinearity indicator.
+\end{itemize}
 
 \medskip
 \textbf{Waveform classes} (each probes a different nonlinearity):
@@ -113,6 +158,167 @@ Tier F: Gamma $\hat\gamma$ (closed loop, linear PID) & $\hat\gamma > 1$ & whethe
 Tier F is the measure closest to the intent; Tiers B and C explain \emph{why} it
 flips.
 
+\section{Saturation screening}
+Motor saturation (voltage, current, slew) is a hardware limit outside the
+small-gain argument: such points are screened out and labelled. Friction-circle
+saturation is part of the plant nonlinearity under study: such points are kept
+and tagged with the mechanism.
+
+\paragraph{A priori (no-slip inverse dynamics).} For each motion point and plant
+set, the rigid no-slip wheel forces and torques follow from the ND body
+equations with $N_i = \tfrac{r_m}{4}(1 + s_{x,i}\varepsilon_X + s_{y,i}\varepsilon_Y)
++ \tfrac{1-r_m}{4}$. Per wheel,
+\begin{equation}
+\eta_{f,i} = \frac{|\st{F_i}|}{\mu\,\st{N_i}},\qquad
+\eta_{V,i} = \frac{\st{\tau_{\mathrm{req},i}}}{\hat\tau_V\,(1 - R|\omega_i|/v_{\mathrm{nl}})},\qquad
+\eta_{I,i} = \frac{\st{\tau_{\mathrm{req},i}}}{\hat\tau_i}.
+\end{equation}
+With $\eta = \max_i(\eta_f,\eta_V,\eta_I)$: inside ($\eta < 0.8$), edge
+($0.8$--$1$), beyond ($\eta > 1$). This yields the P2 envelope and the bisection
+brackets.
+
+\paragraph{In simulation.} Motor: the counting screen of
+\texttt{tierF\_gamma\_probe.jl} (a tick rides a limit above 98\% of slew, voltage
+or current; windows riding $>5\%$ of ticks are excluded; probes that ride
+noticeably more than the baseline are rejected). Friction (new logging): measured
+$\eta_{f,i}(t)$ with the actual load-transferred $N_i(t)$ and the slip speed
+relative to $v_{\mathrm{str}}$; peak and time above $0.9$ per window. A gap
+between the a-priori and measured $\eta_f$ indicates that slip is already
+significant.
+
+\section{The Gamma measure}
+$\hat\gamma$ is a closed-loop small-gain test (Eker--Nikolaou incremental norm)
+built on the linear no-slip design model, not an open-loop distance from it.
+\begin{itemize}[itemsep=2pt]
+  \item Design model, per axis: $L_k = 1/(m_{\mathrm{eff},k}s + d_{\mathrm{eff},k})$
+    (augmented mass and viscous drag reflected through rigid-roller kinematics;
+    back-EMF cancelled by the mixer).
+  \item IMC weighting: $Q_k = (m_{\mathrm{eff},k}s + d_{\mathrm{eff},k})/(1+\lambda_k s)$,
+    so $L_kQ_k = 1/(1+\lambda_k s)$.
+  \item $\hat\gamma = \sup_{\text{windows},\,\delta}
+    \|T(\delta) - T(0)\|_2/\|\delta\|_2$ with
+    $T(\delta) = N(M_{\mathrm{ff}} + Q[\delta]) - L(M_{\mathrm{ff}} + Q[\delta])$,
+    evaluated along the closed-loop trajectory actually flown.
+  \item $\hat\gamma < 1$: the linear design on $L$ is guaranteed adequate around
+    that trajectory; $\hat\gamma > 1$: it is not.
+\end{itemize}
+
+\paragraph{ND form.}
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item Axis units: yaw scaled as $h(1+\Lambda)\dot\psi$ so the $3\times3$ norm
+    compares velocities (the current \texttt{gamma\_lin} mixes m/s and rad/s).
+  \item $L$ in ND form depends on $\mu$, $\iota$, $r_m$, $\hat\jmath_w$, $\beta_1$,
+    $\beta_2$, so it changes with the plant set. $Q$ is either held at the
+    base-plant tuning (one linear design) or rebuilt per set with $\lambda$ fixed
+    in ND form (any linear design).
+  \item Probes: amplitude as a fraction of $V_0$ ($10^{-3}$--$0.3$), or of
+    $v_{\mathrm{str}}$ for creep; frequency in units of $1/\lambda$
+    ($0.1$--$10\times$ bandwidth); same probe types as now.
+  \item A closed-loop baseline per (plant set, motion point), cut into 2\,s windows,
+    replaces the archived campaign trajectories.
+  \item $\gamma_{\mathrm{lin}}$ (one Jacobian) brackets the boundary; brute-force
+    $\hat\gamma$ is used only near $\hat\gamma = 1$.
+  \item At hold, preslip DC gain 0 against $LQ(0) = 1$ gives
+    $\gamma_{\mathrm{lin}} = 1$ identically; hold windows are reported as their
+    own class and kept out of the bisection.
+\end{enumerate}
+
+\paragraph{Rest windows: separate $\hat\gamma$ protocol.}
+The first full campaign (M-series, 5 plant sets, 2450 windows) showed that standstill
+windows cannot be scored with the motion protocol above. Of its 80 rest windows (all
+from the coupled $V$--$\omega$ family), the median $\hat\gamma$ is $2.6$ with $86\%$
+above $1$, against $0.69$ and $32\%$ for the 2370 motion windows. Their peak contact
+slip is only $0.03\,v_{\mathrm{str}}$ (never above $0.11$), so every wheel is in
+pre-sliding, whereas $62\%$ of motion windows have at least one wheel past
+$v_{\mathrm{str}}$. The replay fit $\mathrm{fid}$ (RMS error over RMS velocity) is
+$0.70$ at rest and $0.008$ in motion: it diverges when the platform barely moves, so it
+measures noise there. The probe scale is also arbitrary at rest, because $V_0$ is just
+the $0.05$\,m/s floor. The \texttt{stick\_frac} column does not identify rest: it
+is the fraction of samples with the \emph{slowest} wheel below $v_{\mathrm{str}}$, which
+is $\approx 1$ in every window. Rest is therefore reported and scored as its own class:
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Classification.} A window is \emph{rest} if its peak reference speed
+    $V_{0w}^{*}$ is at the floor ($0.05$\,m/s). All other windows are \emph{motion}.
+    Tables, medians and shares above $1$ are always given per class, never pooled.
+  \item \textbf{Probe scale.} Probe amplitude is a fraction of $v_{\mathrm{str}}$
+    (body speed, which at rest equals the contact slip speed to first order), not of
+    $V_{0w}^{*}$.
+  \item \textbf{Amplitude sweep.} Use $a/v_{\mathrm{str}} \in \{0.01, 0.03, 0.1, 0.3, 1\}$
+    for the same probe set, and report $\hat\gamma(a)$ per window, plus the
+    sup over $a$. The dependence on $a$ is the pre-sliding (hysteresis) signature.
+  \item \textbf{Fit metric.} Replace $\mathrm{fid}$ by the absolute error
+    $\mathrm{rms}(V_{\mathrm{replay}} - V_{\mathrm{rec}})/v_{\mathrm{str}}$ for rest windows.
+  \item \textbf{Linear reference.} Report $\hat\gamma/\gamma_{\mathrm{lin}}$ next to
+    $\hat\gamma$ (rest median ratio $\approx 1.65$, motion $\approx 0.57$ in the M-series).
+  \item \textbf{Rejections.} Log which probes are rejected at rest ($5$--$6$ of $46$
+    per window in the M-series, against $10$ in motion) and why, before trusting
+    rest values.
+  \item \textbf{Coverage.} Add $1.5$\,s of standstill before the motion (a cold start,
+    identical for every motion spec, so scored once per plant set) and $1.5$\,s after it
+    wherever the reference ends at rest. The three ellipse families end mid-lap and
+    get no trailing rest. The trailing window is the informative one, because the
+    bristles carry residual deflection from the motion.
+\end{enumerate}
+\emph{First rest run (115 trailing and 5 cold-start windows).} Trailing-rest $\hat\gamma$ has
+median $0.94$, with $36\%$, $47\%$ and $40\%$ of windows above $1$ for the coupled $V$--$\omega$,
+octagon and spin-creep families (a few octagon windows reach $4$--$44$). It falls with probe
+amplitude: $30\%$ above $1$ at $0.01\,v_{\mathrm{str}}$, $24\%$ at $0.1$, $4\%$ at $1$. The
+absolute fit error is at most $0.005\,v_{\mathrm{str}}$, so the old $\mathrm{fid}$ was noise.
+Six of $90$ probes per window are rejected, all by the slew-limit count. The cold start is
+linear ($\hat\gamma = 0.94$, $\gamma_{\mathrm{lin}} = 1$). The earlier rest median of $2.6$ does
+not reproduce: those windows began right after the ramp-down and include settling, while the
+trailing windows start after the original rest phase.
+
+Related motion-window cautions from the same campaign: peak wheel slip
+$\approx 0.5$--$1\,v_{\mathrm{str}}$ has the highest $\hat\gamma$ (median $1.13$, $53\%$
+above $1$), and $\hat\gamma$ rises with window length ($\le 1.2$\,s versus $1.8$--$2$\,s)
+even inside a family, so report it against a fixed window length or by phase. The full
+specification is in \texttt{nd\_sim\_claude/REST\_GAMMA\_SPEC.md}.
+
+\section{Control law and tracking}
+The linear controller is the archived PID-CT cascade
+(\texttt{hybrid\_ctrl\_v2/controllers\_v2.jl}), designed on $L$:
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item Outer pose loop (\texttt{pose\_outer\_loop\_v2}):
+    $V_{\mathrm{cmd}} = V_{\mathrm{ff}} - K_{p,\mathrm{pos}}e_{\mathrm{body}}$,
+    $K_{p,\mathrm{pos}} = 1/(N\lambda)$, $N = 4$ (critical damping).
+  \item Friction-circle governor (\texttt{vcmd\_limits}): scales only the
+    correction by $g\in[0,1]$ to keep the binding wheel inside $0.9\,\mu N$;
+    passes $V_{\mathrm{ff}}$ and flags \texttt{guard\_hit} when the state alone
+    exhausts the circle.
+  \item Inner IMC-PI with computed-torque feedforward:
+    $M = M_{\mathrm{eq}} + K_p e_v + K_i\!\int\! e_v$,
+    $K_p = m_{\mathrm{eff}}/\lambda$, $K_i = d_{\mathrm{eff}}/\lambda$; integral
+    bounded (anti-windup).
+  \item Mixer and motor inverse (back-EMF cancelled), 200\,V/s slew, voltage and
+    current clamps.
+\end{enumerate}
+
+$\hat\gamma$ is only meaningful around a trajectory the loop actually tracks.
+Each motion point is binned before $\hat\gamma$ is used:
+
+\medskip
+\begin{tabular}{@{}p{0.2\linewidth}p{0.4\linewidth}p{0.32\linewidth}@{}}
+\toprule
+Bin & Test & Use \\
+\midrule
+Infeasible & a-priori $\eta > 1$ & not simulated; outer envelope edge \\
+Governed & $g < 1$ or \texttt{guard\_hit}, or actuator riding, on $>5\%$ of ticks & saturation-managed; no $\hat\gamma$ \\
+Poor tracking & $e_{v,\mathrm{rms}}/V_0 > 5\%$ (or pose error$/h$), unsaturated & linear-control failure; cross-check $\hat\gamma > 1$ \\
+Tracks & none of the above & $\hat\gamma$ computed; $\hat\gamma = 1$ searched here \\
+\bottomrule
+\end{tabular}
+
+\medskip
+The bisection along $\Pi_a$ therefore reports two edges: linear adequate up to
+$\Pi_a^*$, nonlinear control needed up to $\Pi_{a,\mathrm{sat}}$, infeasible
+beyond. References are shaped so that peak a-priori utilisation is at most $0.8$.
+
+\paragraph{Required change.} \texttt{vcmd\_limits} hard-codes base-plant values
+(wheel-3 projection $0.354/0.918$, drag terms $110.0\,V_y$ and $2.20\,\dot\psi$,
+binding wheel 3). For the COM and friction-case sweeps the governor must evaluate
+all four wheels from the set's parameters and take the minimum $g$. Added to P0.
+
 \section{Preliminary simulations (to fix the sweep ranges)}
 
 \begin{description}[leftmargin=0pt,itemsep=6pt]
@@ -121,7 +327,8 @@ flips.
   (Plots, ProgressMeter, FunctionWrappers, OSQP, MatrixEquations, JSON; disk
   permitting). Reproduce the stored base Tier A+C result ($\nu_A = 0.051$,
   $\approx 16$\,s) and one Tier B case, and regenerate the missing
-  \texttt{.jld2} baselines needed by Tiers B and F.
+  \texttt{.jld2} baselines needed by Tiers B and F. Generalise
+  \texttt{vcmd\_limits} to all four wheels and per-set parameters.
   \emph{Output:} a validated Linux toolchain.
 
 \item[P1. Timing benchmark.] Time one evaluation of each measure (Tier C point,
@@ -166,6 +373,214 @@ appears to use $-M_zC$ where energy consistency requires $+M_zC$. Its size is
 about 5\% of the roller torque balance and the roller is slaved, so it is
 recorded as a limitation; P0 can log the power-balance residual alongside the
 reproduction run at no extra cost.
+
+\section{First sweep: high-headroom plant (S-series)}
+
+\subsection{Plant set and rationale}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Constant & Value & Note \\
+\midrule
+$\mu$ & 0.8 & highest grip level \\
+Friction case & 2 (low viscous) & $p_1 = 0.011$\,N\,m\,s, $p_2 = 5.78\times10^{-4}$\,N\,m\,s
+  ($10\times$ below case 1) \\
+COM offset & as built ($\times1$, base $\phi_c$) & $\iota$ at base value \\
+$\hat\chi$, material & 0.021, PU & as built \\
+\bottomrule
+\end{tabular}
+
+\medskip
+\textbf{Why this set first.} High $\mu$ pushes the friction circle outward and low
+viscous losses free the torque otherwise spent on drag, so this set has the
+largest actuation headroom (the static scan already gave the largest feasible
+envelope and the highest $\nu_A = 0.077$ for case 2). Removing linear damping also
+lets the contact nonlinearity carry a larger share of the response. Tipping
+points found here are therefore intrinsic to the plant and the motion, not
+consequences of a cramped envelope; later plant sets are expected mainly to move
+these points toward the origin.
+
+\textbf{What changes at this set.}
+\begin{itemize}[itemsep=2pt]
+  \item The friction/actuator crossover moves to $u \approx 1 - 0.47\mu = 0.62$:
+    above this speed the motor (back-EMF, current) binds before the friction
+    circle, so the motor screen matters more than at $\mu = 0.5$.
+  \item The design model changes: $d_{\mathrm{eff}}$ drops about $10\times$, so
+    $t_{\mathrm{open}} = m_{\mathrm{eff}}/d_{\mathrm{eff}}$ grows about $10\times$.
+    \texttt{PhysicalLimits} currently reads \texttt{p1\_case1}/\texttt{p2\_case1}
+    and must take the case as an argument. $L$, $Q$ and the PID-CT gains are
+    rebuilt from the case-2 $d_{\mathrm{eff}}$ with the archived $\lambda$ kept, so
+    the IMC pole cancellation still holds ($K_i/K_p = 1/t_{\mathrm{open}}$).
+  \item The governor uses $0.9\,\mu N$ with $\mu = 0.8$; the generalised
+    four-wheel \texttt{vcmd\_limits} (P0) is required because its drag terms are
+    case-1 values.
+\end{itemize}
+
+\subsection{Preliminaries needed for this sweep}
+P0 (toolchain, \texttt{vcmd\_limits} and \texttt{PhysicalLimits} generalised),
+P1 (timing at this set), P2 (envelope at this set only) and P6 (regularisation,
+for the creep class). P3 is replaced by S1--S2 below; P4 and P5 wait for the later
+plant sets.
+
+\subsection{Stages}
+\begin{description}[leftmargin=0pt,itemsep=6pt]
+\item[S1. A-priori utilisation map (analytic).] No-slip inverse dynamics over
+  \begin{gather*}
+  u \in \{0.05, 0.1, 0.2, 0.3, 0.45, 0.6, 0.75, 0.9\},\quad
+  \nu \in \{0, \pm0.25, \pm0.5, \pm1, \pm2\},\\
+  \beta = 0^\circ{:}15^\circ{:}345^\circ,\quad
+  \Pi_a \in \text{8 log points in } [0.01, 1],
+  \end{gather*}
+  about $1.4\times10^4$ points, each seconds or less. Output:
+  $\eta_f$, $\eta_V$, $\eta_I$ per point, the infeasible region, the binding
+  mechanism (friction vs motor) and the binding wheel.
+
+\item[S2. Local linearity at cruise (Tier C, $\gamma_{\mathrm{lin}}$).] At every
+  feasible steady point $(u,\nu,\beta)$ with $\beta$ every $45^\circ$: local
+  Jacobian gain spread and cross-coupling relative to the base point, and
+  $\gamma_{\mathrm{lin}}$. One Jacobian per point. Output: the cruise regions where
+  the local plant already departs from $L$, and the directions $\beta$ with sharp
+  features, which get $15^\circ$ refinement in S3.
+
+\item[S3. Closed-loop trajectory classes (Tier F, Tier B at boundaries).] For each
+  class, a closed-loop PID-CT baseline, binning (infeasible / governed /
+  poor tracking / tracks), then $\hat\gamma$ on the ``tracks'' points.
+  \begin{enumerate}[leftmargin=*,itemsep=2pt]
+    \item \emph{Cruise + multisine}: hold $(u,\nu,\beta)$, multisine probes; the
+      S2 grid.
+    \item \emph{Aggressive transient}: ramp from rest to $(u,\nu,\beta)$ in $T$;
+      bisection on $\Pi_a$ for each $(u,\nu,\beta)$ between the S1 bracket
+      ($\eta \approx 0.3$) and the infeasible edge.
+    \item \emph{Reversal / oscillation}: $V(t) = V_0\sin(2\pi t/T_p)$ along
+      $\beta$, with $u$ setting the amplitude and $T_p$ setting
+      $\Pi_a = 2\pi V_0/(\mu g T_p)$; plus a pure yaw reversal ($\pm\nu$ only).
+    \item \emph{Creep / docking}: ramp to $V_0 \in \{0.5, 1, 2, 5, 10\}\,v_{\mathrm{str}}$
+      then hold, and approach-and-stop at the same speeds; hold windows reported
+      as their own class (Section on Gamma, item 6).
+  \end{enumerate}
+  Classes 2 and 3 are the ones expected to tip; class 1 is the linear reference;
+  class 4 is the docking regime.
+\end{description}
+
+\subsection{Tipping point: definition and attribution}
+Along each one-dimensional line (fixed class, fixed $(\nu,\beta)$, increasing
+$\Pi_a$ or $u$), the tipping point is the first point where any of the following
+holds:
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item $\hat\gamma$ crosses 1 (primary);
+  \item the bin changes from ``tracks'' to ``poor tracking'' or ``governed'';
+  \item Tier B distortion exceeds $-20$\,dB, or Tier C gain spread exceeds $2\times$
+    (explanatory).
+\end{enumerate}
+Each tipping point is attributed to a mechanism from the logged signals: friction
+saturation (measured $\eta_f$ peak near 1, slip $\gg v_{\mathrm{str}}$), motor
+saturation (voltage/current riding), stick mode (velocity reversals, slip
+$\lesssim v_{\mathrm{str}}$) or geometric coupling (cross-coupling growth with
+$\eta$ well below 1). A class with no tipping point inside the feasible envelope
+is reported as ``linear throughout'' at this plant set.
+
+\subsection{Outputs}
+\begin{itemize}[itemsep=2pt]
+  \item S1 map: feasible envelope $u_{\max}(\beta,\nu)$, $\Pi_{a,\max}(u,\nu,\beta)$
+    and binding mechanism, as polar plots over $\beta$.
+  \item Tipping curves $\Pi_a^*(u,\nu,\beta)$ for classes 2 and 3, and
+    $V_0^*/v_{\mathrm{str}}$ for class 4, with mechanism labels.
+  \item Motion-class table for $\mu = 0.8$, case 2: linear adequate / nonlinear
+    warranted / infeasible, per class and direction sector.
+  \item Small summaries (JSON/CSV) under \texttt{NonDimensionalAnalysis/results/s\_series/};
+    raw trajectories outside git.
+\end{itemize}
+
+\subsection{Cost}
+S1 is negligible and S2 is one Jacobian per point ($\sim$600 points). S3 costs
+one baseline plus the probe replays per point, about
+$N_{\mathrm{pts}} \times (1 + N_{\mathrm{probe}}) \times t_{\mathrm{replay}}$; with
+bisection (about 6 evaluations per line) and 8 directions $\times$ 9 values of
+$\nu$ $\times$ 4 values of $u$, classes 2 and 3 need about $2\times10^3$ point
+evaluations each. P1 fixes $t_{\mathrm{replay}}$; if the total exceeds the budget,
+$\beta$ drops to the S2-flagged sectors first and $\nu$ to $\{0,\pm0.5,\pm1\}$.
+
+\subsection{Results ($\mu = 0.8$, case 2 damping, Adamov coupling kept)}
+Code: \texttt{s\_series/} (S1--S3, \texttt{run\_s3.sh}, \texttt{s3\_aggregate.py},
+\texttt{s3\_control.jl}); modified library copies in \texttt{lib/} (originals untouched).
+Outputs: \texttt{results/s\_series/}.
+
+\paragraph{S1 (a priori).} The cruise envelope is motor (back-EMF) bound everywhere:
+$u_{\max} \approx 0.6$--$0.9$ at $\nu = 0$, falling to $0.2$ at $|\nu| = 2$. Low-speed
+acceleration headroom is friction bound at $\Pi_a \approx 0.48$, mostly at wheels 3 and 1.
+At the base plant the same code reproduces the analytic caps (strafe 0.632\,m/s,
+acceleration intercepts 2.93/2.86/9.62).
+
+\paragraph{S2 (cruise linearity).} $\gamma_{\mathrm{lin}}$ (validated against the archived
+implementation to five significant figures) is 1--2 with peaks at 0.05--0.3\,Hz, against
+$\approx 0.45$ peaking at 30\,Hz on the base plant: with the viscous damping removed the slow
+contact-creep modes become visible to the linear loop. Diagonal motion at $\nu = 0$ puts the
+yaw channel in pre-sliding (near-zero DC yaw gain).
+
+\paragraph{S3 (closed loop).} 508 evaluations; replay fidelity median 1.3\%.
+\begin{itemize}[itemsep=2pt]
+  \item \emph{Transient:} most lines already have $\hat\gamma$ slightly above 1 at the
+    gentlest demand ($\Pi_a = 0.02$, median $\approx 1.2$; tracking error $< 1\%$),
+    rising with $u$ and with rotation. Clear tipping points occur at low speed and no
+    rotation: $\Pi_a^* \approx 0.27$ ($u = 0.1$--$0.2$), $\approx 0.5$ ($u = 0.3$). Mechanism:
+    mismatch to the no-slip design model with $\eta_f \ll 1$ (186 lines), motor (19), friction
+    (6).
+  \item \emph{Pure diagonals} ($\beta = 45^\circ, 135^\circ, 225^\circ, 315^\circ$, $\nu = 0$)
+    are governed by slew-rate riding during motion: the commanded-stationary wheel pair sits
+    in pre-sliding and its voltage chatters at the slew limit (present on the base plant too).
+  \item \emph{Reversal:} non-linear almost everywhere (stick/pre-sliding at each zero crossing).
+  \item \emph{Creep/docking:} the linear loop fails: standstill chatter persists into motion at
+    $V_0 \lesssim 2\,v_{\mathrm{str}}$; $\hat\gamma$ at hold 10--56.
+  \item \emph{Standstill:} PID-CT chatters at the slew limit on 85\% of rest ticks.
+\end{itemize}
+
+\paragraph{Control experiment.} 36 identical ND points, same pipeline:
+\begin{center}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & base ($\mu = 0.5$, case 1) & $\mu = 0.8$, case 2 \\
+\midrule
+$\hat\gamma$ median, $\Pi_a = 0.02$ & 0.64 (15\% $> 1$) & 1.70 (73\% $> 1$) \\
+$\hat\gamma$ median, $\Pi_a = 0.10$ & 0.49 (8\% $> 1$) & 0.85 (47\% $> 1$) \\
+\bottomrule
+\end{tabular}
+\end{center}
+The base-plant values agree with the archived Tier F median (0.685), so the pipeline is
+sound; the excess at $\mu = 0.8$, case 2 is caused by the removed viscous damping. The
+very gentle ramps score worse than moderate ones because they traverse the low-slip
+creep regime slowly.
+
+\paragraph{Archived Tier F rate mismatch.} \texttt{nonlinearity\_analysis/tierF\_gamma\_probe.jl}
+assumes a 500\,Hz baseline log; the baselines are 1\,kHz. Windows therefore held 1\,s of
+data and the recorded feedforward was replayed at half speed (this reproduces the archived
+794 windows exactly). A fixed copy is in \texttt{tierF\_fixed/}; S3 cuts windows from the
+recorded time vector. Rerun with the fix (387 windows, 24 baselines): median $\hat\gamma$
+0.700 (archived 0.685), p90 1.83 (1.97), max 7.49 (6.86), 30.7\% of in-envelope windows
+above 1 (30.5\%), 18.3\% excluded (13.7\%); windows with replay fidelity $\ge 5\%$: 0
+(archived 299). The archived headline therefore survives the fix; only the docking-hold
+values change materially (median 1.5--1.9 instead of 2.8--6.2). Note: the baseline set
+contains \texttt{coupled\_vomega\_anchor} and \texttt{coupled\_vomega\_stress}, which are the
+same run (combo 12), so those windows are counted twice in both versions.
+
+\section{Boundary diagnostics: which quantities explain $\hat\gamma > 1$}
+The sweep also identifies which quantities, or combinations of them, coincide
+best with the $\hat\gamma > 1$ region. Two analyses are run, because some
+boundaries come from terms that add and others from terms that balance
+(\texttt{nd\_analysis.tex}, ``Products and sums of groups''):
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Additive}: the combined utilisation $\eta$ and its parts
+    ($\eta_f$, $\eta_V$, $\eta_I$; a priori and measured) tested directly as
+    classifiers. Suited to the saturation side, where the wheel load is a sum.
+  \item \textbf{Multiplicative}: linear combinations of $\log$ groups,
+    $\sum_j c_j\log\Pi_j \gtrless c_0$, i.e.\ a composite power-law group
+    $\prod_j\Pi_j^{c_j}$, read as a physical criterion. Suited to regions where one
+    balance dominates.
+\end{enumerate}
+Rules: stick and saturation sides fitted separately (S3 mechanism labels);
+fits on the independent basis $(u,\nu,\Pi_a,\beta)$ and plant constants, with
+derived groups tested one at a time; a priori (predictive) and measured
+(explanatory) features kept apart; scoring by ROC-AUC or precision/recall plus a
+regression on $\log\hat\gamma$; bisection sampling and censored (governed,
+infeasible) points accounted for; validation on a plant set not used in the fit.
 
 \section{Main sweep (after the preliminaries)}
 \begin{enumerate}[leftmargin=*,itemsep=2pt]
