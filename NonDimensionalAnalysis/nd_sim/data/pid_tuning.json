@@ -1,0 +1,10 @@
+{
+  "source": "hybrid_ctrl_v2/runs_pid_v3/seed5/pid_v2_ct_clean/best_config.json",
+  "selection": "lowest best_score among hybrid_ctrl_v2/runs_pid_v3/seed{1..5}/pid_v2_ct_clean/best_config.json, same rule as s3_closed_loop.jl PID_GAINS",
+  "best_score": 0.14319083322409196,
+  "lam_inner_x": 0.09814893097003217,
+  "lam_inner_y": 0.11398679885558691,
+  "lam_inner_psi": 0.037052778157993835,
+  "N": 4.0,
+  "feedforward": true
+}
