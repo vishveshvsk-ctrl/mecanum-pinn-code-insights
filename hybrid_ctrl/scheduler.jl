@@ -194,7 +194,8 @@ function run_hybrid(cfg::Main.HybridConfigMod.HybridConfig,
                     fix_override::Union{Main.EstimatorMod.PoseFixModel,Nothing}=nothing,
                     asmc_override=nothing,
                     mpc_override=nothing,
-                    pid_override=nothing)
+                    pid_override=nothing,
+                    p1_scale::Float64=parse(Float64, get(ENV, "P1_PLANT_SCALE", "1.0")))
 
     if ref === nothing
         profile_file = profile_toml === nothing ? string(refname)*".toml" : string(profile_toml)
@@ -217,7 +218,8 @@ function run_hybrid(cfg::Main.HybridConfigMod.HybridConfig,
     bus = Main.BusMod.ControllerBus()
     bus.use_dhat = cfg.use_dhat
     clear_probe_log!(bus)
-    plant_p = Main.PlantMod.PlantODEParams(params, chi, p1, p2, coupling, lugre, motor, bus)
+    # p1_scale scales the PLANT drivetrain damping only; controllers/estimator keep the nominal model
+    plant_p = Main.PlantMod.PlantODEParams(params, chi, p1 * p1_scale, p2, coupling, lugre, motor, bus)
 
     # Instantiate blocks
     sm   = Main.SensorMod.SensorModel(seed=cfg.sensor_seed)

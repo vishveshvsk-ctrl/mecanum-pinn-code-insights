@@ -1,0 +1,30 @@
+{
+  "best_gains": {
+    "eps_floor_xy": 0.02,
+    "eps_floor_psi": 0.08,
+    "enforce_k_floor": true,
+    "lam_x_max": 2.5171738453276697,
+    "rho_auth": 4.868999458349515,
+    "kmax_contact_b": true,
+    "kmax_sched_floor": [
+      1.5595722801829974,
+      1.5223128741717993,
+      13.229484311468061
+    ],
+    "lam_psi_max": 8.329982235522081,
+    "lam_y_max": 1.1447858811255212,
+    "use_demand_k": true
+  },
+  "phase2_evals": 42,
+  "trajset_screen": "train14_v3",
+  "stop_reason": "plateau",
+  "safety_margin": 0.9,
+  "noise": "clean",
+  "best_score": 0.15234862401523144,
+  "controller": "asmc_v2",
+  "stage": "1",
+  "converged": true,
+  "trajset_full": "train14_v3",
+  "phase1_evals": 49,
+  "seed": 1
+}

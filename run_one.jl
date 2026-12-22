@@ -98,7 +98,8 @@ function PlatformParams(base::AbstractDict; mu_friction::Float64 = mu_friction)
     J_wheel = mas["J_wheel"];  J_roller = mas["J_roller"]
     ms = m + 4.0 * m_wheel                       # derived — stays in code
     Is = mas["Is"]
-    p1_case1 = vis["p1_case1"]; p2_case1 = vis["p2_case1"]
+    # P1_SCALE (env, default 1.0) scales the case-1 drivetrain damping p1 for EVERY consumer of these params (plant and controllers alike)
+    p1_case1 = vis["p1_case1"] * parse(Float64, get(ENV, "P1_SCALE", "1.0")); p2_case1 = vis["p2_case1"]
     p1_case2 = vis["p1_case2"]; p2_case2 = vis["p2_case2"]
     f_coulomb = mu_friction                      # sweep variable: kwarg wins
     N_total = m * 9.81

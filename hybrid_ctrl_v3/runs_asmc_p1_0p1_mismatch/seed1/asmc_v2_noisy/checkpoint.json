@@ -1,0 +1,39 @@
+{
+  "current_gains": {
+    "eps_floor_xy": 0.02,
+    "eps_floor_psi": 0.08,
+    "enforce_k_floor": true,
+    "lam_x_max": 1.3061577260735753,
+    "rho_auth": 1.1715686220460337,
+    "kmax_contact_b": true,
+    "kmax_sched_floor": [
+      1.5595722801829974,
+      1.5223128741717993,
+      13.229484311468061
+    ],
+    "lam_psi_max": 3.9600281125708783,
+    "lam_y_max": 4.075452592094383,
+    "use_demand_k": true
+  },
+  "best_gains": {
+    "eps_floor_xy": 0.02,
+    "eps_floor_psi": 0.08,
+    "enforce_k_floor": true,
+    "lam_x_max": 1.3061582626083221,
+    "rho_auth": 1.171568566017407,
+    "kmax_contact_b": true,
+    "kmax_sched_floor": [
+      1.5595722801829974,
+      1.5223128741717993,
+      13.229484311468061
+    ],
+    "lam_psi_max": 3.960027835454611,
+    "lam_y_max": 4.075453092863284,
+    "use_demand_k": true
+  },
+  "tier": "full",
+  "iter": 60,
+  "timestamp": "2026-12-15T03:21:37.428",
+  "current_score": 5.347364519239566,
+  "best_score": 3.9432212638898787
+}

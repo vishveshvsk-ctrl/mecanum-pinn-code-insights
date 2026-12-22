@@ -1,0 +1,30 @@
+{
+  "stop_reason": "plateau",
+  "estimator": "ESKFEstimatorV3",
+  "best_gains": {
+    "q_alpha": 0.06692298581359109,
+    "P0_vel": 0.0001,
+    "alpha_yaw": 0.048535046038902366,
+    "grip_slip_scale": 6.240214179094876e-5,
+    "r_boost": 44.10139857866283,
+    "pose_Qn_pos": 1.0e-7,
+    "use_dhat": false,
+    "P0_heading": 0.5,
+    "P0_pos": 0.25,
+    "P0_yaw": 0.001,
+    "alpha_acc": 0.06117828525968507,
+    "P0_slip": 0.0002,
+    "P0_alpha": 0.25,
+    "slip_R_inflate": 100.00000000000004,
+    "pose_Qn_heading": 1.0005242677053876e-8,
+    "P0_bias_gyro": 9.0e-6,
+    "P0_bias_acc": 0.0004
+  },
+  "n_trajectories": 12,
+  "phase1_evals": 129,
+  "seed": 5,
+  "space": "eskf_v4",
+  "converged": true,
+  "best_score": 2.6437107442118584,
+  "phase2_evals": 22
+}

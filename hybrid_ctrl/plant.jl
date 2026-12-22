@@ -132,7 +132,9 @@ function plant_rhs!(du, u, p::PlantODEParams, t)
                gi * sdi * (Rd * cti_t - R) + DYi * gi * cdi * sti_t
     Vpi_y = @. Vy + psi_dot * px +
                gi * cdi * (R * cti_t - Rd)
-    wzi   = @. psi_dot - gi * (-sti_t * cdi)
+    # Vertical component of (psi_dot z + wi y + gi e), roller axis e_z = -sin(th)cos(delta).
+    # Roller term sign corrected 2026-12-08 (was +); run_one.jl and datastore.jl still carry the old sign.
+    wzi   = @. psi_dot - gi * sti_t * cdi
 
     Ni = params.N_per_roller
     fr = ntuple(4) do i

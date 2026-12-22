@@ -1,0 +1,21 @@
+{
+  "best_gains": {
+    "N": 4.0,
+    "lam_inner_y": 0.1117711030546632,
+    "lam_inner_x": 0.05210875865085267,
+    "feedforward": true,
+    "lam_inner_psi": 0.04633771864403962
+  },
+  "phase2_evals": 29,
+  "trajset_screen": "train14_v3",
+  "stop_reason": "plateau",
+  "safety_margin": 0.9,
+  "noise": "clean",
+  "best_score": 0.1325245004452583,
+  "controller": "pid_v2_ct",
+  "stage": "2",
+  "converged": true,
+  "trajset_full": "train14_v3",
+  "phase1_evals": 113,
+  "seed": 2
+}

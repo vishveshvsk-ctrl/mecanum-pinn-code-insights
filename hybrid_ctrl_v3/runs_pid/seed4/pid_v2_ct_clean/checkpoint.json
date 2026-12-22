@@ -1,0 +1,21 @@
+{
+  "current_gains": {
+    "N": 4.0,
+    "lam_inner_y": 0.11391133870862333,
+    "lam_inner_x": 0.057723825999896436,
+    "feedforward": true,
+    "lam_inner_psi": 0.039861668044071485
+  },
+  "best_gains": {
+    "N": 4.0,
+    "lam_inner_y": 0.11391141698210525,
+    "lam_inner_x": 0.057712730489230334,
+    "feedforward": true,
+    "lam_inner_psi": 0.039888600364165555
+  },
+  "tier": "full",
+  "iter": 20,
+  "timestamp": "2026-12-08T15:29:14.581",
+  "current_score": 0.14589691426084805,
+  "best_score": 0.1458308044392554
+}
